@@ -407,7 +407,7 @@ MP3, M4A/MP4, WAV, OGG/Opus, FLAC, AAC, WebM/MKV and more, as public http(s) lin
 ## Requirements
 
 - PHP 8.3 or newer
-- Guzzle 7
+- Guzzle 7 or 8
 - An Apify account and API token
 
 ## Powered by

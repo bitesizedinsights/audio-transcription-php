@@ -5,7 +5,7 @@
 Key facts:
 - Package: `bitesizedinsights/audio-transcription`
 - Install: `composer require bitesizedinsights/audio-transcription`
-- PHP: ^8.3, Guzzle ^7
+- PHP: ^8.3, Guzzle ^7 or ^8
 - Namespace: `AudioTranscription`
 - Entry class: `AudioTranscription\Client`
 - Auth: Apify API token, set via `Client::setApifyKey()`, falls back to env `APIFY_API_TOKEN` or `APIFY_TOKEN`
