@@ -223,14 +223,60 @@ test('429 maps to RateLimitException with Retry-After', function () {
     }
 });
 
-test('429 without Retry-After defaults to 60 seconds', function () {
+test('429 without Retry-After reports the backoff, not 60 seconds', function () {
     $client = makeClient([jsonResponse(429, ['error' => 'slow down'])]);
 
     try {
         $client->transcribe(['https://example.com/a.mp3']);
         $this->fail('Expected RateLimitException');
     } catch (RateLimitException $e) {
-        expect($e->retryAfter)->toBe(60);
+        expect($e->retryAfter)->toBe(1);
+    }
+});
+
+test('429 with an HTTP-date Retry-After is parsed', function () {
+    $date = gmdate('D, d M Y H:i:s', time() + 20).' GMT';
+    $client = makeClient([jsonResponse(429, [], ['Retry-After' => $date])]);
+
+    try {
+        $client->transcribe(['https://example.com/a.mp3']);
+        $this->fail('Expected RateLimitException');
+    } catch (RateLimitException $e) {
+        expect($e->retryAfter)->toBeBetween(18, 20);
+    }
+});
+
+test('429 with an HTTP-date in the past reports 0 seconds', function () {
+    $date = gmdate('D, d M Y H:i:s', time() - 60).' GMT';
+    $client = makeClient([jsonResponse(429, [], ['Retry-After' => $date])]);
+
+    try {
+        $client->transcribe(['https://example.com/a.mp3']);
+        $this->fail('Expected RateLimitException');
+    } catch (RateLimitException $e) {
+        expect($e->retryAfter)->toBe(0);
+    }
+});
+
+test('429 with an unparseable Retry-After reports the backoff', function () {
+    $client = makeClient([jsonResponse(429, [], ['Retry-After' => 'soon-ish'])]);
+
+    try {
+        $client->transcribe(['https://example.com/a.mp3']);
+        $this->fail('Expected RateLimitException');
+    } catch (RateLimitException $e) {
+        expect($e->retryAfter)->toBe(1);
+    }
+});
+
+test('429 with a Retry-After above the maximum reports that value', function () {
+    $client = makeClient([jsonResponse(429, [], ['Retry-After' => '120'])], config: new Config);
+
+    try {
+        $client->transcribe(['https://example.com/a.mp3']);
+        $this->fail('Expected RateLimitException');
+    } catch (RateLimitException $e) {
+        expect($e->retryAfter)->toBe(120);
     }
 });
 
@@ -362,6 +408,47 @@ test('429 is retried after the Retry-After wait and then succeeds', function () 
         ->and($sleeps[0])->toBeGreaterThanOrEqual(5.0)
         ->and($history)->toHaveCount(3);
 });
+
+test('429 without Retry-After is retried with the backoff delay', function () {
+    $sleeps = [];
+    $client = makeClient([
+        jsonResponse(429, []),
+        runResponse(),
+        jsonResponse(200, []),
+    ], config: new Config, sleeps: $sleeps);
+
+    expect($client->transcribe(['https://example.com/a.mp3']))->toBe([])
+        ->and($sleeps)->toHaveCount(1)
+        ->and($sleeps[0])->toBeBetween(0.5, 1.0);
+});
+
+test('429 with an HTTP-date Retry-After is waited out', function () {
+    $sleeps = [];
+    $date = gmdate('D, d M Y H:i:s', time() + 10).' GMT';
+    $client = makeClient([
+        jsonResponse(429, [], ['Retry-After' => $date]),
+        runResponse(),
+        jsonResponse(200, []),
+    ], config: new Config, sleeps: $sleeps);
+
+    expect($client->transcribe(['https://example.com/a.mp3']))->toBe([])
+        ->and($sleeps[0])->toBeBetween(8.0, 10.0);
+});
+
+test('429 with a past HTTP-date or garbage Retry-After is retried with the backoff delay', function (string $value) {
+    $sleeps = [];
+    $client = makeClient([
+        jsonResponse(429, [], ['Retry-After' => $value]),
+        runResponse(),
+        jsonResponse(200, []),
+    ], config: new Config, sleeps: $sleeps);
+
+    expect($client->transcribe(['https://example.com/a.mp3']))->toBe([])
+        ->and($sleeps[0])->toBeBetween(0.5, 1.0);
+})->with([
+    'past date' => ['Mon, 01 Jan 2001 00:00:00 GMT'],
+    'garbage' => ['soon-ish'],
+]);
 
 test('429 with a Retry-After above the maximum delay is not waited out', function () {
     $sleeps = [];

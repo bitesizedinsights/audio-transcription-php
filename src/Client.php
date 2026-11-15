@@ -492,7 +492,7 @@ final class Client
                     : null;
 
                 if ($delay === null) {
-                    $this->handleBadResponse($e);
+                    $this->handleBadResponse($e, $attempt);
                 }
 
                 ($this->sleeper)($delay);
@@ -531,23 +531,44 @@ final class Client
             return null;
         }
 
-        $backoff = min($this->config->retryMaxDelay, $this->config->retryBaseDelay * (2 ** $attempt));
-        $jittered = $backoff * (random_int(500, 1000) / 1000);
+        $jittered = $this->backoff($attempt) * (random_int(500, 1000) / 1000);
 
         return max($jittered, (float) ($retryAfter ?? 0));
     }
 
-    private function retryAfter(BadResponseException $e): int
+    private function backoff(int $attempt): float
     {
-        return (int) ($e->getResponse()->getHeaderLine('Retry-After') ?: 60);
+        return min($this->config->retryMaxDelay, $this->config->retryBaseDelay * (2 ** $attempt));
     }
 
-    private function handleBadResponse(BadResponseException $e): never
+    /**
+     * The `Retry-After` header in whole seconds, from its delay-seconds or HTTP-date form. Null when missing or invalid.
+     */
+    private function retryAfter(BadResponseException $e): ?int
+    {
+        $value = trim($e->getResponse()->getHeaderLine('Retry-After'));
+
+        if ($value === '') {
+            return null;
+        }
+
+        if (ctype_digit($value)) {
+            return (int) $value;
+        }
+
+        $timestamp = strtotime($value);
+
+        return $timestamp === false ? null : max(0, $timestamp - time());
+    }
+
+    private function handleBadResponse(BadResponseException $e, int $attempt): never
     {
         $response = $e->getResponse();
 
         if ($response->getStatusCode() === 429) {
-            throw new RateLimitException('Rate limit exceeded', $this->retryAfter($e));
+            $retryAfter = $this->retryAfter($e) ?? (int) ceil($this->backoff($attempt));
+
+            throw new RateLimitException('Rate limit exceeded', $retryAfter);
         }
 
         throw new ApiException(

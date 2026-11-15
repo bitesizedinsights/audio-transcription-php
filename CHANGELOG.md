@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- A 429 without `Retry-After` is now retried with the normal backoff instead of being treated as a 60 second wait that exceeded `retryMaxDelay`, and an HTTP-date `Retry-After` is parsed instead of read as 0 (past dates count as 0). `RateLimitException::$retryAfter` is the current backoff delay when the header is missing or invalid, instead of 60.
+
 ### Changed
 
 - `transcribe()` now aborts the run (best effort, short request timeout, errors ignored) when `Config::$timeout` expires, so an orphaned run no longer keeps running and billing. The `ApiException` says "... and was aborted" only if the abort was accepted and carries `$runId`. `wait()` does not abort; call `abort()` yourself.
