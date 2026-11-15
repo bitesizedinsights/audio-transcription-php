@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- `transcribe()` now aborts the run (best effort, short request timeout, errors ignored) when `Config::$timeout` expires, so an orphaned run no longer keeps running and billing. The `ApiException` says "... and was aborted" only if the abort was accepted and carries `$runId`. `wait()` does not abort; call `abort()` yourself.
+
 ## [0.2.0] - 2026-11-15
 
 ### Changed

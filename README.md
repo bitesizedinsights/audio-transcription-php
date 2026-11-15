@@ -329,7 +329,7 @@ try {
 
 - `MissingApiKeyException` (extends `ApiException`): no key via `setApifyKey()` and neither `APIFY_API_TOKEN` nor `APIFY_TOKEN` is set.
 - `RateLimitException` (extends `ApiException`) is thrown on HTTP 429 and carries `retryAfter` in seconds.
-- `ApiException` is thrown for other HTTP errors, connection failures, malformed responses, runs that end as `FAILED`, `ABORTED` or `TIMED-OUT`, runs that do not finish within `Config::$timeout`, and dataset items that cannot be mapped (the message names the item index).
+- `ApiException` is thrown for other HTTP errors, connection failures, malformed responses, runs that end as `FAILED`, `ABORTED` or `TIMED-OUT`, runs that do not finish within `Config::$timeout` (`transcribe()` then aborts the run on a best-effort basis so it does not keep billing, and the message ends with "and was aborted" if Apify accepted that; `wait()` leaves the run running, call `abort()` yourself), and dataset items that cannot be mapped (the message names the item index).
 - A single file that cannot be transcribed does not throw: its `Transcript` has status `Failed` with `errorCode` and `error`.
 
 ## PHP Audio Transcription Examples

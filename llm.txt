@@ -37,7 +37,7 @@ Key facts:
   - `RunStatus`: Ready, Running, Succeeded, Failed, Aborting, Aborted, TimingOut ('TIMING-OUT'), TimedOut ('TIMED-OUT'); isFinished(), isFailure()
 - Exceptions:
   - `RateLimitException` (extends ApiException, has `retryAfter` seconds): HTTP 429
-  - `ApiException` (has `?string $runId`): other HTTP errors, connection failures, malformed JSON, run status FAILED/ABORTED/TIMED-OUT, run not finished within Config::$timeout, missing dataset ID, unmappable dataset item (message names the index)
+  - `ApiException` (has `?string $runId`): other HTTP errors, connection failures, malformed JSON, run status FAILED/ABORTED/TIMED-OUT, run not finished within Config::$timeout (transcribe() then aborts the run best effort and the message ends with 'and was aborted' if that worked; wait() never aborts), missing dataset ID, unmappable dataset item (message names the index)
   - A file that cannot be transcribed does not throw; its Transcript has status Failed with errorCode and error
 
 ## Limits

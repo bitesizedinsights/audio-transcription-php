@@ -697,3 +697,67 @@ test('abort is not repeated after a 5xx either', function () {
     expect(fn () => $client->abort('run4'))->toThrow(ApiException::class)
         ->and($history)->toHaveCount(1);
 });
+
+test('transcribe aborts the run once when the wait expires and says so', function () {
+    $history = [];
+    $client = makeClient(
+        [runResponse('RUNNING', 'run9'), runResponse('ABORTING', 'run9')],
+        $history,
+        new Config(timeout: 0, maxRetries: 0),
+    );
+
+    try {
+        $client->transcribe(['https://example.com/a.mp3']);
+        $this->fail('Expected an ApiException');
+    } catch (ApiException $e) {
+        expect($e->getMessage())->toBe('Actor run did not finish within 0 seconds and was aborted')
+            ->and($e->runId)->toBe('run9');
+    }
+
+    expect($history)->toHaveCount(2)
+        ->and($history[1]['request']->getMethod())->toBe('POST')
+        ->and($history[1]['request']->getUri()->getPath())->toBe('/v2/actor-runs/run9/abort')
+        ->and($history[1]['request']->getHeaderLine('Authorization'))->toBe('Bearer test-token');
+});
+
+test('a failing abort keeps the original timeout error without the aborted wording', function (Throwable|Response $f) {
+    $history = [];
+    $client = makeClient(
+        [runResponse('RUNNING', 'run9'), $f],
+        $history,
+        new Config(timeout: 0, maxRetries: 0),
+    );
+
+    try {
+        $client->transcribe(['https://example.com/a.mp3']);
+        $this->fail('Expected an ApiException');
+    } catch (ApiException $e) {
+        expect($e->getMessage())->toBe('Actor run did not finish within 0 seconds')
+            ->and($e->runId)->toBe('run9');
+    }
+
+    expect($history)->toHaveCount(2);
+})->with([
+    'http 500' => fn () => jsonResponse(500, ['error' => 'x']),
+    'connection error' => fn () => new ConnectException('down', new Request('POST', 'x')),
+]);
+
+test('wait never aborts when it expires, the caller may wait again', function () {
+    $history = [];
+    $client = makeClient([], $history);
+
+    expect(fn () => $client->wait(new Run('run6', RunStatus::Running), timeout: 0))->toThrow(ApiException::class)
+        ->and($history)->toHaveCount(0);
+});
+
+test('transcribe does not abort on success or on a failed run', function () {
+    $history = [];
+    makeClient([runResponse(), jsonResponse(200, [])], $history)->transcribe(['https://example.com/a.mp3']);
+    expect($history)->toHaveCount(2);
+
+    $history = [];
+    $client = makeClient([runResponse('FAILED')], $history);
+
+    expect(fn () => $client->transcribe(['https://example.com/a.mp3']))->toThrow(ApiException::class, 'FAILED')
+        ->and($history)->toHaveCount(1);
+});
