@@ -13,7 +13,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
-- `language` accepts `Language|string` in `transcribe()` and `start()`: any language code string such as `en`, `de`, `ja` or `pt-BR` is passed on (trimmed, an empty string means `auto`), the `Language` enum keeps working. The Actor takes a free-form language code, so the "100 languages" claim is gone from the docs.
+- `language` accepts `Language|string` in `transcribe()` and `start()`: a language code string such as `en`, `de`, `ja` or `pt` is passed on (trimmed, an empty string means `auto`), the `Language` enum keeps working. The code must be one of the Actor's supported codes (see its [input schema](https://apify.com/bite-sized-insights/transcription/input-schema)), otherwise the Actor rejects the input with "Unsupported language"; there is no client-side validation, so the list can grow without a library update.
 - `includeSegments` argument (default `true`) for `transcribe()` and `start()`: `false` returns smaller rows with `text` and subtitles but an empty `segments` list. It is only sent when `false`.
 - Docs: free-plan limits (6 runs in total, 1 file of up to 10 minutes each, Console test runs included).
 - Run handles for starting now and collecting later: `Client::start()` (arguments of `transcribe()`, returns a `Run` at once), `getRun()`, `wait()`, `results()` and `abort()`. `transcribe()` behaves as before and is `results(wait(start(...)))`. New `Run` DTO and `RunStatus` enum; `wait()` keeps polling while a run is `ABORTING` or `TIMING-OUT`. `ApiException::$runId` carries the run the error belongs to.

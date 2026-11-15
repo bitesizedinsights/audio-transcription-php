@@ -111,8 +111,8 @@ $transcripts = $client->transcribe(
     withSentiment: true,
 );
 
-// The language is a code string, so codes without a Language case work too
-$client->transcribe(['https://example.com/fado.mp3'], language: 'pt-BR');
+// The language can also be a code string; it must be one of the Actor's supported codes (pt-BR is not)
+$client->transcribe(['https://example.com/fado.mp3'], language: 'pt');
 
 // Smaller rows: text and subtitles only, no segment list
 $client->transcribe(
@@ -125,7 +125,7 @@ $client->transcribe(
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `urls` | `list<string>` | `[]` | Public http(s) links to audio or video files, up to 100, up to 300 MB each. Needed unless `feedUrls` is given |
-| `language` | `Language\|string` | `Language::Auto` | Language code such as `en`, `de` or `ja` (any string is passed on as given, trimmed; an empty string means `auto`), a `Language` case, or `auto` to detect it |
+| `language` | `Language\|string` | `Language::Auto` | One of the Actor's supported language codes such as `en`, `de`, `ja` or `pt` (see its [input schema](https://apify.com/bite-sized-insights/transcription/input-schema); regional codes like `pt-BR` are rejected), a `Language` case, or `auto` to detect it. A string is sent as given, only trimmed (the Actor ignores case); an empty string means `auto`, any other value fails the run with "Unsupported language" |
 | `translateToEnglish` | `bool` | `false` | Return the transcript translated into English |
 | `subtitleFormats` | `list<SubtitleFormat>` | `[]` | Also return subtitles as `srt` and/or `vtt` text |
 | `diarize` | `bool` | `false` | Label segments and subtitle cues with their speaker |

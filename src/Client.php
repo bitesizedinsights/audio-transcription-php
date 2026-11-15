@@ -58,8 +58,8 @@ final class Client
      * Transcribe audio or video files and return one result per URL.
      *
      * @param  list<string>  $urls  Public http(s) links, up to 100, up to 300 MB each. Needed unless `$feedUrls` is given.
-     * @param  Language|string  $language  Language code such as `en`, `de` or `ja`, or a `Language` case; `auto` (or
-     *                                     an empty string) detects it.
+     * @param  Language|string  $language  One of the Actor's supported codes such as `en`, `de`, `ja`, `pt` (not
+     *                                     validated here), or a `Language` case; `auto` (or an empty string) detects it.
      * @param  bool  $translateToEnglish  Return the transcript translated into English.
      * @param  list<SubtitleFormat>  $subtitleFormats  Also return subtitles in these formats.
      * @param  bool  $diarize  Label segments and subtitle cues with their speaker.

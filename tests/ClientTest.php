@@ -106,7 +106,7 @@ test('a language code string is passed through trimmed', function (string $given
 
     expect(sentBody($history[0]['request'])['language'])->toBe($sent);
 })->with([
-    'regional code' => ['pt-BR', 'pt-BR'],
+    'plain code pt' => ['pt', 'pt'],
     'plain code' => ['ja', 'ja'],
     'padded' => ['  de ', 'de'],
     'empty is auto' => ['', 'auto'],
