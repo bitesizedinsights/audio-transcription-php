@@ -37,6 +37,7 @@ Key facts:
   - `RunStatus`: Ready, Running, Succeeded, Failed, Aborting, Aborted, TimingOut ('TIMING-OUT'), TimedOut ('TIMED-OUT'); isFinished(), isFailure()
 - Exceptions:
   - `RateLimitException` (extends ApiException, has `retryAfter` seconds, the backoff delay when the Retry-After header is missing or invalid): HTTP 429; Retry-After is parsed as seconds or HTTP-date, a missing or invalid header falls back to the backoff delay
+  - `SpendingLimitException` (extends ApiException, final; code 402, `?string $errorType` = Apify error type, message carries the API message, `runId` set when a run is known): HTTP 402, Apify monthly usage or spending limit reached; never retried; catch it before ApiException
   - `ApiException` (has `?string $runId`): other HTTP errors, connection failures, malformed JSON, run status FAILED/ABORTED/TIMED-OUT, run not finished within Config::$timeout (transcribe() then aborts the run best effort and the message ends with 'and was aborted' if that worked; wait() never aborts), missing dataset ID, unmappable dataset item (message names the index)
   - A file that cannot be transcribed does not throw; its Transcript has status Failed with errorCode and error
 

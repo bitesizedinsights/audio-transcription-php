@@ -8,6 +8,7 @@ use AudioTranscription\DTO\Run;
 use AudioTranscription\Exception\ApiException;
 use AudioTranscription\Exception\MissingApiKeyException;
 use AudioTranscription\Exception\RateLimitException;
+use AudioTranscription\Exception\SpendingLimitException;
 use AudioTranscription\Language;
 use AudioTranscription\RunStatus;
 use AudioTranscription\SubtitleFormat;
@@ -847,4 +848,119 @@ test('transcribe does not abort on success or on a failed run', function () {
 
     expect(fn () => $client->transcribe(['https://example.com/a.mp3']))->toThrow(ApiException::class, 'FAILED')
         ->and($history)->toHaveCount(1);
+});
+
+function spendingBody(): array
+{
+    return ['error' => ['type' => 'platform-feature-disabled', 'message' => "Monthly usage limit\nreached"]];
+}
+
+test('402 on start throws SpendingLimitException with type and message, not retried', function () {
+    $history = [];
+    $client = makeClient(
+        [jsonResponse(402, spendingBody()), runResponse()],
+        $history,
+        new Config(maxRetries: 3),
+    );
+
+    try {
+        $client->start(['https://example.com/a.mp3']);
+        $this->fail('Expected SpendingLimitException');
+    } catch (SpendingLimitException $e) {
+        expect($e)->toBeInstanceOf(ApiException::class)
+            ->and($e->getCode())->toBe(402)
+            ->and($e->errorType)->toBe('platform-feature-disabled')
+            ->and($e->getMessage())->toContain('Monthly usage limit reached')
+            ->and($e->getMessage())->not->toContain("\n")
+            ->and($e->runId)->toBeNull()
+            ->and($history)->toHaveCount(1);
+    }
+});
+
+test('402 while polling carries the run ID', function () {
+    $history = [];
+    $client = makeClient(
+        [runResponse('RUNNING'), jsonResponse(402, spendingBody())],
+        $history,
+        new Config(maxRetries: 3),
+    );
+
+    try {
+        $client->wait($client->start(['https://example.com/a.mp3']));
+        $this->fail('Expected SpendingLimitException');
+    } catch (SpendingLimitException $e) {
+        expect($e->getCode())->toBe(402)
+            ->and($e->errorType)->toBe('platform-feature-disabled')
+            ->and($e->runId)->toBe('run1')
+            ->and($history)->toHaveCount(2);
+    }
+});
+
+test('402 on getRun and abort carry the run ID', function () {
+    foreach (['getRun', 'abort'] as $method) {
+        $client = makeClient([jsonResponse(402, spendingBody())]);
+
+        try {
+            $client->$method('run9');
+            $this->fail('Expected SpendingLimitException');
+        } catch (SpendingLimitException $e) {
+            expect($e->runId)->toBe('run9');
+        }
+    }
+});
+
+test('402 on the dataset throws SpendingLimitException with the run ID', function () {
+    $history = [];
+    $client = makeClient([runResponse(), jsonResponse(402, spendingBody())], $history, new Config(maxRetries: 3));
+
+    try {
+        $client->transcribe(['https://example.com/a.mp3']);
+        $this->fail('Expected SpendingLimitException');
+    } catch (SpendingLimitException $e) {
+        expect($e->getCode())->toBe(402)
+            ->and($e->errorType)->toBe('platform-feature-disabled')
+            ->and($e->runId)->toBe('run1')
+            ->and($history)->toHaveCount(2);
+    }
+});
+
+test('402 with an unparseable body has no errorType and a generic message', function () {
+    $client = makeClient([new Response(402, [], '<html>Payment required</html>')]);
+
+    try {
+        $client->start(['https://example.com/a.mp3']);
+        $this->fail('Expected SpendingLimitException');
+    } catch (SpendingLimitException $e) {
+        expect($e->errorType)->toBeNull()
+            ->and($e->getCode())->toBe(402)
+            ->and($e->getMessage())->toBe('Apify usage or spending limit reached');
+    }
+});
+
+test('402 message parts are capped at 500 characters and stripped of control characters', function () {
+    $client = makeClient([jsonResponse(402, ['error' => [
+        'type' => str_repeat('t', 600)."\x07",
+        'message' => str_repeat('m', 600)."\x1B[0m",
+    ]])]);
+
+    try {
+        $client->start(['https://example.com/a.mp3']);
+        $this->fail('Expected SpendingLimitException');
+    } catch (SpendingLimitException $e) {
+        expect(strlen((string) $e->errorType))->toBe(500)
+            ->and($e->getMessage())->not->toContain("\x1B")
+            ->and(strlen($e->getMessage()))->toBeLessThan(600);
+    }
+});
+
+test('other 4xx statuses stay a plain ApiException', function () {
+    $client = makeClient([jsonResponse(403, spendingBody())]);
+
+    try {
+        $client->start(['https://example.com/a.mp3']);
+        $this->fail('Expected ApiException');
+    } catch (ApiException $e) {
+        expect($e)->not->toBeInstanceOf(SpendingLimitException::class)
+            ->and($e->getCode())->toBe(403);
+    }
 });

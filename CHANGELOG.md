@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `SpendingLimitException` (extends `ApiException`) for HTTP 402, when the Apify monthly usage or spending limit is reached. Code 402, `errorType` is the Apify error `type`, the message carries the API's message (control characters stripped, capped at 500 characters), `runId` is set where the run is known. 402 is never retried. Other statuses behave as before.
+
 ### Fixed
 
 - A 429 without `Retry-After` is now retried with the normal backoff instead of being treated as a 60 second wait that exceeded `retryMaxDelay`, and an HTTP-date `Retry-After` is parsed instead of read as 0 (past dates count as 0). `RateLimitException::$retryAfter` is the current backoff delay when the header is missing or invalid, instead of 60.

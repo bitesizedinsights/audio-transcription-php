@@ -9,6 +9,7 @@ use AudioTranscription\DTO\Transcript;
 use AudioTranscription\Exception\ApiException;
 use AudioTranscription\Exception\MissingApiKeyException;
 use AudioTranscription\Exception\RateLimitException;
+use AudioTranscription\Exception\SpendingLimitException;
 use Closure;
 use GuzzleHttp\Client as HttpClient;
 use GuzzleHttp\ClientInterface;
@@ -80,6 +81,7 @@ final class Client
      *                                  out of range
      * @throws ApiException
      * @throws RateLimitException
+     * @throws SpendingLimitException
      */
     public function transcribe(
         array $urls = [],
@@ -130,6 +132,7 @@ final class Client
      *                                  out of range
      * @throws ApiException
      * @throws RateLimitException
+     * @throws SpendingLimitException
      */
     public function start(
         array $urls = [],
@@ -179,6 +182,7 @@ final class Client
      *
      * @throws ApiException
      * @throws RateLimitException
+     * @throws SpendingLimitException
      */
     public function getRun(string $runId): Run
     {
@@ -192,6 +196,7 @@ final class Client
      *
      * @throws ApiException when the run ends as FAILED, ABORTED or TIMED-OUT, or does not finish in time
      * @throws RateLimitException
+     * @throws SpendingLimitException
      */
     public function wait(Run|string $run, ?int $timeout = null): Run
     {
@@ -204,6 +209,7 @@ final class Client
      *
      * @throws ApiException
      * @throws RateLimitException
+     * @throws SpendingLimitException
      */
     private function pollRun(Run|string $run, ?int $timeout, bool $abortOnExpiry): Run
     {
@@ -244,6 +250,7 @@ final class Client
      *
      * @throws ApiException when the run has not succeeded (call `wait()` first) or the dataset cannot be mapped
      * @throws RateLimitException
+     * @throws SpendingLimitException
      */
     public function results(Run|string $run): array
     {
@@ -270,12 +277,13 @@ final class Client
      *
      * @throws ApiException
      * @throws RateLimitException
+     * @throws SpendingLimitException
      */
     public function abort(Run|string $run): Run
     {
         $runId = is_string($run) ? $run : $run->id;
 
-        return $this->parseRun($this->request('POST', '/actor-runs/'.rawurlencode($runId).'/abort'));
+        return $this->parseRun($this->request('POST', '/actor-runs/'.rawurlencode($runId).'/abort', [], null, $runId));
     }
 
     /** Best-effort abort with a short request timeout; true when Apify accepted it, never throws. */
@@ -287,6 +295,7 @@ final class Client
                 '/actor-runs/'.rawurlencode($runId).'/abort',
                 [],
                 min(10, $this->config->requestTimeout),
+                $runId,
             );
 
             return true;
@@ -376,7 +385,7 @@ final class Client
     {
         $options = $waitForFinish === null ? [] : ['query' => ['waitForFinish' => $waitForFinish]];
 
-        return $this->parseRun($this->request('GET', '/actor-runs/'.rawurlencode($runId), $options));
+        return $this->parseRun($this->request('GET', '/actor-runs/'.rawurlencode($runId), $options, null, $runId));
     }
 
     /**
@@ -408,7 +417,13 @@ final class Client
      */
     private function fetchTranscripts(Run $run): array
     {
-        $items = $this->request('GET', "/datasets/{$run->defaultDatasetId}/items", ['query' => ['format' => 'json']]);
+        $items = $this->request(
+            'GET',
+            "/datasets/{$run->defaultDatasetId}/items",
+            ['query' => ['format' => 'json']],
+            null,
+            $run->id,
+        );
 
         $transcripts = [];
 
@@ -465,15 +480,22 @@ final class Client
      * Sends a request and retries what is safe to repeat: rate limits (429, the request was not processed), server
      * errors (5xx) and connection failures. Starting a run (POST) is only repeated after a 429 or a failed
      * connection, because after a 5xx or a timeout the run may already exist and a repeat would bill it twice.
+     * A 402 (usage or spending limit reached) is never retried.
      *
      * @param  array<string, mixed>  $options
      * @return array<mixed>
      *
      * @throws ApiException
      * @throws RateLimitException
+     * @throws SpendingLimitException
      */
-    private function request(string $method, string $path, array $options = [], ?int $timeout = null): array
-    {
+    private function request(
+        string $method,
+        string $path,
+        array $options = [],
+        ?int $timeout = null,
+        ?string $runId = null,
+    ): array {
         $options['headers'] = [
             'Authorization' => 'Bearer '.$this->resolveApiKey(),
             'Accept' => 'application/json',
@@ -492,7 +514,7 @@ final class Client
                     : null;
 
                 if ($delay === null) {
-                    $this->handleBadResponse($e, $attempt);
+                    $this->handleBadResponse($e, $attempt, $runId);
                 }
 
                 ($this->sleeper)($delay);
@@ -561,9 +583,22 @@ final class Client
         return $timestamp === false ? null : max(0, $timestamp - time());
     }
 
-    private function handleBadResponse(BadResponseException $e, int $attempt): never
+    private function handleBadResponse(BadResponseException $e, int $attempt, ?string $runId = null): never
     {
         $response = $e->getResponse();
+
+        if ($response->getStatusCode() === 402) {
+            [$type, $message] = $this->apifyError($e);
+
+            throw new SpendingLimitException(
+                $message !== null
+                    ? "Apify usage or spending limit reached: {$message}"
+                    : 'Apify usage or spending limit reached',
+                $type,
+                $e,
+                $runId,
+            );
+        }
 
         if ($response->getStatusCode() === 429) {
             $retryAfter = $this->retryAfter($e) ?? (int) ceil($this->backoff($attempt));
@@ -576,5 +611,45 @@ final class Client
             $response->getStatusCode(),
             $e,
         );
+    }
+
+    /**
+     * The Apify error `type` and `message` of an error response, each stripped of control characters and capped at 500
+     * characters; null for a part that is missing or when the body is not the expected JSON.
+     *
+     * @return array{0: ?string, 1: ?string}
+     */
+    private function apifyError(BadResponseException $e): array
+    {
+        try {
+            $body = $e->getResponse()->getBody();
+            $body->rewind();
+            $decoded = json_decode($body->getContents(), true, 512, JSON_THROW_ON_ERROR);
+        } catch (Throwable) {
+            return [null, null];
+        }
+
+        $error = is_array($decoded) ? ($decoded['error'] ?? null) : null;
+
+        if (! is_array($error)) {
+            return [null, null];
+        }
+
+        return [$this->cleanText($error['type'] ?? null), $this->cleanText($error['message'] ?? null)];
+    }
+
+    private function cleanText(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $clean = trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $value));
+
+        if ($clean === '') {
+            return null;
+        }
+
+        return mb_substr($clean, 0, 500);
     }
 }

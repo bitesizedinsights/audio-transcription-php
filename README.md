@@ -305,6 +305,7 @@ Failed requests are retried automatically, by default up to 3 times with exponen
 - **Rate limits (429):** retried after at least the `Retry-After` time (seconds or HTTP-date; the backoff delay when the header is missing or invalid). If the server asks for more than `retryMaxDelay`, a `RateLimitException` is thrown right away.
 - **Server errors (5xx) and connection failures:** retried for reading results and polling.
 - **Starting a run** (`start()`, also `abort()`): only retried after a 429 or a failed connection. After a 5xx or a timeout the run may already exist, and a repeat would be billed twice, so the error is thrown instead.
+- **Usage or spending limit (402):** never retried, a `SpendingLimitException` is thrown right away.
 - **Other errors (4xx):** never retried.
 
 ```php
@@ -317,11 +318,14 @@ $client = (new Client(new Config(maxRetries: 5, retryBaseDelay: 2.0, retryMaxDel
 ```php
 use AudioTranscription\Exception\ApiException;
 use AudioTranscription\Exception\RateLimitException;
+use AudioTranscription\Exception\SpendingLimitException;
 
 try {
     $transcripts = $client->transcribe(['https://example.com/podcast.mp3']);
 } catch (RateLimitException $e) {
     sleep($e->retryAfter);
+} catch (SpendingLimitException $e) {
+    error_log("Apify limit reached ({$e->errorType}): {$e->getMessage()}");
 } catch (ApiException $e) {
     error_log($e->getMessage());
 }
@@ -329,6 +333,7 @@ try {
 
 - `MissingApiKeyException` (extends `ApiException`): no key via `setApifyKey()` and neither `APIFY_API_TOKEN` nor `APIFY_TOKEN` is set.
 - `RateLimitException` (extends `ApiException`) is thrown on HTTP 429 and carries `retryAfter` in seconds (the backoff delay when the header is missing or invalid).
+- `SpendingLimitException` (extends `ApiException`, so catch it before `ApiException`) is thrown on HTTP 402, when the Apify monthly usage or spending limit is reached. The exception code is 402, `errorType` is the Apify error `type` (null if the body is not parseable), the message carries the API's message, and `runId` is set when a run is known. It is never retried: raise the limit in the Apify Console or wait for the next billing cycle.
 - `ApiException` is thrown for other HTTP errors, connection failures, malformed responses, runs that end as `FAILED`, `ABORTED` or `TIMED-OUT`, runs that do not finish within `Config::$timeout` (`transcribe()` then aborts the run on a best-effort basis so it does not keep billing, and the message ends with "and was aborted" if Apify accepted that; `wait()` leaves the run running, call `abort()` yourself), and dataset items that cannot be mapped (the message names the item index).
 - A single file that cannot be transcribed does not throw: its `Transcript` has status `Failed` with `errorCode` and `error`.
 
