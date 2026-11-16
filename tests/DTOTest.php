@@ -295,6 +295,7 @@ test('Run maps and restores an Apify run', function () {
         'defaultDatasetId' => 'ds1',
         'startedAt' => '2026-11-11T10:00:00.000Z',
         'finishedAt' => null,
+        'statusMessage' => 'Still going',
     ];
 
     $run = Run::fromArray($data + ['extra' => 'ignored']);
@@ -305,6 +306,10 @@ test('Run maps and restores an Apify run', function () {
         ->and($run->toArray())->toBe($data)
         ->and(json_encode($run))->toBe(json_encode($data))
         ->and(Run::fromArray($run->toArray()))->toEqual($run);
+});
+
+test('Run ignores a statusMessage that is not a string', function () {
+    expect(Run::fromArray(['id' => 'r', 'status' => 'FAILED', 'statusMessage' => 42])->statusMessage)->toBeNull();
 });
 
 test('Run needs an id and a known status', function () {

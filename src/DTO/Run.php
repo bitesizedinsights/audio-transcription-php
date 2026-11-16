@@ -18,6 +18,7 @@ final readonly class Run implements JsonSerializable
         public ?string $defaultDatasetId = null,
         public ?string $startedAt = null,
         public ?string $finishedAt = null,
+        public ?string $statusMessage = null,
     ) {}
 
     /**
@@ -36,6 +37,7 @@ final readonly class Run implements JsonSerializable
             defaultDatasetId: Value::nullableString($data, 'defaultDatasetId'),
             startedAt: Value::nullableString($data, 'startedAt'),
             finishedAt: Value::nullableString($data, 'finishedAt'),
+            statusMessage: is_string($data['statusMessage'] ?? null) ? $data['statusMessage'] : null,
         );
     }
 
@@ -62,6 +64,7 @@ final readonly class Run implements JsonSerializable
             'defaultDatasetId' => $this->defaultDatasetId,
             'startedAt' => $this->startedAt,
             'finishedAt' => $this->finishedAt,
+            'statusMessage' => $this->statusMessage,
         ];
     }
 

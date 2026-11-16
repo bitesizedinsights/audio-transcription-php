@@ -248,7 +248,7 @@ $transcripts = $client->results($run);   // the same list<Transcript> as transcr
 | `results(Run\|string $run)` | Reads the transcripts of a succeeded run. Throws `ApiException` for any other status, so call `wait()` first. |
 | `abort(Run\|string $run)` | Asks Apify to stop the run and returns it in its new state. |
 
-`transcribe()` is `results(wait(start(...)))`. `Run` has `id`, `status`, `defaultDatasetId`, `startedAt` and `finishedAt`, implements `JsonSerializable` and has `toArray()`/`fromArray()`. `ApiException::$runId` holds the run the error belongs to, when known.
+`transcribe()` is `results(wait(start(...)))`. `Run` has `id`, `status`, `defaultDatasetId`, `startedAt`, `finishedAt` and `statusMessage`, implements `JsonSerializable` and has `toArray()`/`fromArray()`. `ApiException::$runId` holds the run the error belongs to, when known.
 
 ## Language, Subtitle and Status Enums
 
@@ -345,7 +345,7 @@ try {
 - `MissingApiKeyException` (extends `ApiException`): no key via `setApifyKey()` and neither `APIFY_API_TOKEN` nor `APIFY_TOKEN` is set.
 - `RateLimitException` (extends `ApiException`) is thrown on HTTP 429 and carries `retryAfter` in seconds (the backoff delay when the header is missing or invalid).
 - `SpendingLimitException` (extends `ApiException`, so catch it before `ApiException`) is thrown on HTTP 402, when the Apify monthly usage or spending limit is reached. The exception code is 402, `errorType` is the Apify error `type` (null if the body is not parseable), the message carries the API's message, and `runId` is set when a run is known. It is never retried: raise the limit in the Apify Console or wait for the next billing cycle.
-- `ApiException` is thrown for other HTTP errors, connection failures, malformed responses, runs that end as `FAILED`, `ABORTED` or `TIMED-OUT`, runs that do not finish within `Config::$timeout` (`transcribe()` then aborts the run on a best-effort basis so it does not keep billing, and the message ends with "and was aborted" if Apify accepted that; `wait()` leaves the run running, call `abort()` yourself), and dataset items that cannot be mapped (the message names the item index).
+- `ApiException` is thrown for other HTTP errors, connection failures, malformed responses, runs that end as `FAILED`, `ABORTED` or `TIMED-OUT`, runs that do not finish within `Config::$timeout` (`transcribe()` then aborts the run on a best-effort basis so it does not keep billing, and the message ends with "and was aborted" if Apify accepted that; `wait()` leaves the run running, call `abort()` yourself), and dataset items that cannot be mapped (the message names the item index). For a failed, aborted or timed-out run the message is `Actor run ended with status X: <reason>` when the run reports a status message (single line, at most 500 characters); `$e->statusMessage` holds the raw reason (at most 2000 characters, null when absent) and `$e->runId` the run ID, so you can look the run up or log it: `catch (ApiException $e) { error_log("{$e->runId}: {$e->statusMessage}"); }`. The error for a run that does not finish in time carries the last known `statusMessage` as well.
 - A single file that cannot be transcribed does not throw: its `Transcript` has status `Failed` with `errorCode` and `error`.
 
 ## PHP Audio Transcription Examples

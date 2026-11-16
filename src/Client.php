@@ -238,7 +238,14 @@ final class Client
             }
 
             if ($run->status->isFailure()) {
-                throw new ApiException("Actor run ended with status {$run->status->value}", 0, null, $run->id);
+                $statusMessage = $this->statusMessage($run);
+                $message = "Actor run ended with status {$run->status->value}";
+
+                if ($statusMessage !== null) {
+                    $message .= ': '.$this->shorten($statusMessage);
+                }
+
+                throw new ApiException($message, 0, null, $run->id, $statusMessage);
             }
 
             $remaining = $deadline - time();
@@ -250,11 +257,28 @@ final class Client
                     $message .= ' and was aborted';
                 }
 
-                throw new ApiException($message, 0, null, $run->id);
+                throw new ApiException($message, 0, null, $run->id, $this->statusMessage($run));
             }
 
             $run = $this->fetchRun($run->id, min(self::MAX_WAIT_SECONDS, $remaining));
         }
+    }
+
+    /** The run's statusMessage when non-empty, control characters removed, capped at 2000 characters. */
+    private function statusMessage(Run $run): ?string
+    {
+        if ($run->statusMessage === null) {
+            return null;
+        }
+
+        $message = trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $run->statusMessage));
+
+        return $message === '' ? null : mb_substr($message, 0, 2000);
+    }
+
+    private function shorten(string $text): string
+    {
+        return mb_strlen($text) > 500 ? mb_substr($text, 0, 497).'...' : $text;
     }
 
     /**

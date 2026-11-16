@@ -1013,3 +1013,74 @@ test('other 4xx statuses stay a plain ApiException', function () {
             ->and($e->getCode())->toBe(403);
     }
 });
+
+function failedRun(mixed $statusMessage, string $status = 'FAILED'): Response
+{
+    $data = ['id' => 'run7', 'status' => $status, 'defaultDatasetId' => 'ds1'];
+
+    if ($statusMessage !== null) {
+        $data['statusMessage'] = $statusMessage;
+    }
+
+    return jsonResponse(201, ['data' => $data]);
+}
+
+function transcribeFailure(Response $response, ?Config $config = null): ApiException
+{
+    try {
+        makeClient([$response], config: $config)->transcribe(['https://example.com/a.mp3']);
+    } catch (ApiException $e) {
+        return $e;
+    }
+
+    throw new RuntimeException('Expected ApiException');
+}
+
+test('failed run exposes the status message in message and property', function () {
+    $e = transcribeFailure(failedRun("Out of memory\n(exit 137)", 'ABORTED'));
+
+    expect($e->getMessage())->toBe('Actor run ended with status ABORTED: Out of memory (exit 137)')
+        ->and($e->statusMessage)->toBe('Out of memory (exit 137)')
+        ->and($e->runId)->toBe('run7');
+});
+
+test('failed run without status message keeps the plain message', function () {
+    $e = transcribeFailure(failedRun(null, 'TIMED-OUT'));
+
+    expect($e->getMessage())->toBe('Actor run ended with status TIMED-OUT')
+        ->and($e->statusMessage)->toBeNull();
+});
+
+test('empty and non-string status messages are ignored', function (mixed $value) {
+    $e = transcribeFailure(failedRun($value));
+
+    expect($e->getMessage())->toBe('Actor run ended with status FAILED')
+        ->and($e->statusMessage)->toBeNull();
+})->with([[''], ['  '], [42], [['x']], [true]]);
+
+test('long status messages are capped at 500 in the message and 2000 in the property', function () {
+    $e = transcribeFailure(failedRun(str_repeat('a', 3000)));
+
+    expect(mb_strlen($e->getMessage()))->toBe(mb_strlen('Actor run ended with status FAILED: ') + 500)
+        ->and($e->statusMessage)->toBe(str_repeat('a', 2000));
+});
+
+test('the timeout error carries the last status message of the run', function () {
+    $e = transcribeFailure(failedRun('Downloading file 3', 'RUNNING'), new Config(timeout: 0, maxRetries: 0));
+
+    expect($e->getMessage())->toContain('did not finish within 0 seconds')
+        ->and($e->statusMessage)->toBe('Downloading file 3')
+        ->and($e->runId)->toBe('run7');
+});
+
+test('wait on a failed run carries the status message too', function () {
+    $e = null;
+
+    try {
+        makeClient([failedRun('Bad input')])->wait('run7');
+    } catch (ApiException $e) {
+    }
+
+    expect($e?->getMessage())->toBe('Actor run ended with status FAILED: Bad input')
+        ->and($e->statusMessage)->toBe('Bad input');
+});
