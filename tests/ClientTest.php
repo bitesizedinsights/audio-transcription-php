@@ -561,19 +561,68 @@ test('transcribe needs a url or a feed and a sane episode count', function () {
         ->toThrow(InvalidArgumentException::class, 'between 1 and 50');
 });
 
-test('the run timeout is sent as the timeout query of the run start only when set', function () {
+test('the run timeout defaults to the client timeout and only the run start carries it', function () {
     $history = [];
-    $client = makeClient([runResponse(), jsonResponse(200, [])], $history, new Config(maxRetries: 0, runTimeout: 3600));
+    makeClient([runResponse(), jsonResponse(200, [])], $history, new Config(timeout: 120, maxRetries: 0))
+        ->transcribe(['https://example.com/a.mp3']);
 
-    $client->transcribe(['https://example.com/a.mp3']);
+    expect($history[0]['request']->getUri()->getQuery())->toBe('timeout=120')
+        ->and($history[1]['request']->getUri()->getQuery())->not->toContain('timeout');
+});
 
-    expect($history[0]['request']->getUri()->getQuery())->toBe('timeout=3600')
-        ->and($history[1]['request']->getUri()->getQuery())->not->toContain('timeout=3600');
-
+test('the default run timeout is the default client timeout of 600', function () {
     $history = [];
     makeClient([runResponse(), jsonResponse(200, [])], $history)->transcribe(['https://example.com/a.mp3']);
 
+    expect($history[0]['request']->getUri()->getQuery())->toBe('timeout=600');
+});
+
+test('an explicit Config run timeout wins over the client timeout', function () {
+    $history = [];
+    makeClient([runResponse(), jsonResponse(200, [])], $history, new Config(timeout: 120, runTimeout: 3600))
+        ->transcribe(['https://example.com/a.mp3']);
+
+    expect($history[0]['request']->getUri()->getQuery())->toBe('timeout=3600')
+        ->and($history[1]['request']->getUri()->getQuery())->not->toContain('timeout');
+});
+
+test('the per-call run timeout wins over Config, also with start()', function () {
+    $history = [];
+    makeClient([runResponse(), jsonResponse(200, [])], $history, new Config(runTimeout: 900))
+        ->transcribe(['https://example.com/a.mp3'], runTimeout: 30);
+    $client = makeClient([runResponse()], $history, new Config(runTimeout: 900));
+    $client->start(['https://example.com/a.mp3'], runTimeout: 45);
+
+    expect($history[0]['request']->getUri()->getQuery())->toBe('timeout=30')
+        ->and($history[2]['request']->getUri()->getQuery())->toBe('timeout=45');
+});
+
+test('a run timeout of 0 sends no timeout query', function () {
+    $history = [];
+    makeClient([runResponse(), jsonResponse(200, [])], $history, new Config(runTimeout: 0))
+        ->transcribe(['https://example.com/a.mp3']);
+
     expect($history[0]['request']->getUri()->getQuery())->toBe('');
+
+    $history = [];
+    makeClient([runResponse(), jsonResponse(200, [])], $history, new Config(runTimeout: 900))
+        ->transcribe(['https://example.com/a.mp3'], runTimeout: 0);
+
+    expect($history[0]['request']->getUri()->getQuery())->toBe('');
+
+    $history = [];
+    makeClient([runResponse(), jsonResponse(200, [])], $history, new Config(timeout: 0))
+        ->transcribe(['https://example.com/a.mp3']);
+
+    expect($history[0]['request']->getUri()->getQuery())->toBe('');
+});
+
+test('a negative run timeout is rejected', function () {
+    expect(fn () => new Config(runTimeout: -1))->toThrow(InvalidArgumentException::class, 'runTimeout')
+        ->and(fn () => makeClient([])->transcribe(['https://example.com/a.mp3'], runTimeout: -5))
+        ->toThrow(InvalidArgumentException::class, 'runTimeout')
+        ->and(fn () => makeClient([])->start(['https://example.com/a.mp3'], runTimeout: -5))
+        ->toThrow(InvalidArgumentException::class, 'runTimeout');
 });
 
 test('start returns the run at once without polling or reading the dataset', function () {

@@ -75,6 +75,8 @@ final class Client
      * @param  int  $maxEpisodesPerFeed  Newest episodes per feed, 1 to 50. Links and episodes make at most 100 files.
      * @param  bool  $includeSegments  Return the timestamped segment list; off gives smaller rows with text and
      *                                 subtitles only.
+     * @param  int|null  $runTimeout  Apify run time limit in seconds for this call, 0 = the Actor's own limit; null =
+     *                                `Config::$runTimeout`, which itself defaults to `Config::$timeout`.
      * @return list<Transcript> One per file (and one failed row per feed that could not be read), links first.
      *
      * @throws InvalidArgumentException when neither `$urls` nor `$feedUrls` is given, or `$maxEpisodesPerFeed` is
@@ -98,6 +100,7 @@ final class Client
         array $feedUrls = [],
         int $maxEpisodesPerFeed = 5,
         bool $includeSegments = true,
+        ?int $runTimeout = null,
     ): array {
         $run = $this->start(
             $urls,
@@ -114,6 +117,7 @@ final class Client
             $feedUrls,
             $maxEpisodesPerFeed,
             $includeSegments,
+            $runTimeout,
         );
 
         return $this->results($this->pollRun($run, null, true));
@@ -127,6 +131,8 @@ final class Client
      * @param  list<string>  $urls
      * @param  list<SubtitleFormat>  $subtitleFormats
      * @param  list<string>  $feedUrls
+     * @param  int|null  $runTimeout  Apify run time limit in seconds for this call, 0 = the Actor's own limit; null =
+     *                                `Config::$runTimeout`, which itself defaults to `Config::$timeout`.
      *
      * @throws InvalidArgumentException when neither `$urls` nor `$feedUrls` is given, or `$maxEpisodesPerFeed` is
      *                                  out of range
@@ -149,7 +155,14 @@ final class Client
         array $feedUrls = [],
         int $maxEpisodesPerFeed = 5,
         bool $includeSegments = true,
+        ?int $runTimeout = null,
     ): Run {
+        if ($runTimeout !== null && $runTimeout < 0) {
+            throw new InvalidArgumentException(
+                'runTimeout must be a positive number of seconds, or 0 for the Actor default'
+            );
+        }
+
         $input = $this->buildInput(
             $urls,
             $language,
@@ -170,8 +183,10 @@ final class Client
         $actor = str_replace('/', '~', $this->config->actorId);
         $options = ['json' => $input];
 
-        if ($this->config->runTimeout !== null) {
-            $options['query'] = ['timeout' => $this->config->runTimeout];
+        $limit = $runTimeout ?? $this->config->runTimeout ?? $this->config->timeout;
+
+        if ($limit > 0) {
+            $options['query'] = ['timeout' => $limit];
         }
 
         return $this->parseRun($this->request('POST', "/acts/{$actor}/runs", $options));

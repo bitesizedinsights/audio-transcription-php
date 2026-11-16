@@ -274,7 +274,18 @@ $client = (new Client(new Config(
 )))->setApifyKey($apiToken);
 ```
 
-`runTimeout` sets Apify's own time limit of the run (default: the Actor's, 300 s) and `timeout` is how long the client waits; keep `timeout` above `runTimeout`. `Config` also accepts `actorId` (default `bite-sized-insights/transcription`) and `baseUrl` (default `https://api.apify.com/v2`). A custom Guzzle client can be passed as second constructor argument, which is handy for tests and proxies.
+`timeout` is how long the client waits (default 600 s) and `runTimeout` is Apify's own time limit of the run, see [Run timeout](#run-timeout). `Config` also accepts `actorId` (default `bite-sized-insights/transcription`) and `baseUrl` (default `https://api.apify.com/v2`). A custom Guzzle client can be passed as second constructor argument, which is handy for tests and proxies.
+
+### Run timeout
+
+Besides the client's own wait (`timeout`, default 600 s), the run start sends Apify's run time limit as the `timeout` query parameter (seconds) of `POST /acts/{id}/runs`, so the platform stops a run when the client has given up. Resolution order: the `runTimeout` argument of `transcribe()` or `start()`, then `Config::$runTimeout`, then `Config::$timeout`. `0` sends nothing and keeps the Actor's own limit (300 s); a `timeout` of 0 or less sends nothing either. Negative values throw an `InvalidArgumentException`. The value is only sent when the run is started, never on polling, abort or dataset requests, and is separate from `requestTimeout`.
+
+**Behavior change:** without `runTimeout` the run limit used to be the Actor's own (300 s) and is now `Config::$timeout` (600 s by default). Long recordings and feeds can need more than that: raise `timeout` (the run limit follows it), set `runTimeout` explicitly, or pass `runTimeout: 0` to keep the Actor's own limit.
+
+```php
+$client = (new Client(new Config(timeout: 300, runTimeout: 900)))->setApifyKey($apiToken);
+$client->transcribe($urls, runTimeout: 120); // this call only
+```
 
 ## Podcast Feeds, Time Limits and Running Again
 
@@ -292,7 +303,7 @@ foreach ($transcripts as $transcript) {
 }
 ```
 
-An hour of audio takes about 8 to 20 minutes of run time, so a feed run needs a longer Apify time limit than the Actor's 300 s default: set `Config::$runTimeout`. The Actor never starts an episode it expects not to finish in time. Such episodes come back as `TranscriptStatus::Skipped` (`ErrorCode::RunTimeLimit`) with a `message`, and a recording that ran out of its own time budget as `Partial`.
+An hour of audio takes about 8 to 20 minutes of run time, so a feed run needs a longer Apify time limit than the Actor's 300 s default: set `Config::$runTimeout` (or a high `Config::$timeout`, which the run limit follows). The Actor never starts an episode it expects not to finish in time. Such episodes come back as `TranscriptStatus::Skipped` (`ErrorCode::RunTimeLimit`) with a `message`, and a recording that ran out of its own time budget as `Partial`.
 
 **Run the same call again to continue.** Finished work is cached for 90 days: files that were transcribed completely come back instantly, a `Partial` recording continues after the part that was finished, and `Skipped` files are transcribed now. Only newly computed minutes are billed (`minutesTranscribed`), audio served from the cache is reported in `minutesCached`. `needsRerun()` tells you whether another call is needed. The cache is shared across users and keyed by the file's content, language and translation settings; see the Actor's page for the retention details.
 

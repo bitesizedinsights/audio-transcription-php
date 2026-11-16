@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- A per-call `runTimeout` argument (`?int`, last, optional) on `Client::transcribe()` and `Client::start()`. Precedence: per call, then `Config::$runTimeout`, then `Config::$timeout`; 0 sends no `timeout` query. Negative values throw `InvalidArgumentException`, also in `Config`.
 - `SpendingLimitException` (extends `ApiException`) for HTTP 402, when the Apify monthly usage or spending limit is reached. Code 402, `errorType` is the Apify error `type`, the message carries the API's message (control characters stripped, capped at 500 characters), `runId` is set where the run is known. 402 is never retried. Other statuses behave as before.
 
 ### Fixed
@@ -14,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- Behavior change: the run start now sends Apify's run time limit (`timeout` query, seconds) and defaults it to `Config::$timeout` (600 s), so a run can no longer outlive the client's wait; before, the Actor's own 300 s limit applied unless `Config::$runTimeout` was set. Long recordings and feeds may need a higher `timeout`/`runTimeout`; opt out with `runTimeout: 0` to keep the Actor's own limit.
 - `transcribe()` now aborts the run (best effort, short request timeout, errors ignored) when `Config::$timeout` expires, so an orphaned run no longer keeps running and billing. The `ApiException` says "... and was aborted" only if the abort was accepted and carries `$runId`. `wait()` does not abort; call `abort()` yourself.
 
 ## [0.2.0] - 2026-11-15
