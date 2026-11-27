@@ -365,7 +365,12 @@ final class Client
     {
         $runId = is_string($run) ? $run : $run->id;
 
-        return $this->parseRun($this->request('POST', '/actor-runs/'.rawurlencode($runId).'/abort', [], null, $runId));
+        return $this->parseRun($this->request(
+            'POST',
+            '/actor-runs/'.rawurlencode($runId).'/abort',
+            runId: $runId,
+            deadline: microtime(true) + $this->config->timeout,
+        ));
     }
 
     /** Best-effort abort with a short request timeout; true when Apify accepted it, never throws. */
