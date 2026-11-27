@@ -9,7 +9,7 @@ use InvalidArgumentException;
 final readonly class Config
 {
     /**
-     * @param  int  $timeout  Maximum seconds to wait for a run to finish.
+     * @param  int  $timeout  Maximum seconds to wait for a run to finish. Covers the run start, polling and retries.
      * @param  int|null  $runTimeout  Apify's own time limit of the run in seconds, sent as the `timeout` query of the
      *                                run start. Null = use `$timeout`, so a run cannot outlive the client's wait.
      *                                0 = send nothing and keep the Actor's own limit (300 s). Overridable per call.

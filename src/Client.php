@@ -15,6 +15,7 @@ use GuzzleHttp\Client as HttpClient;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\ConnectTimeoutException;
 use GuzzleHttp\Exception\GuzzleException;
 use InvalidArgumentException;
 use JsonException;
@@ -22,6 +23,15 @@ use Throwable;
 
 final class Client
 {
+    /** Seconds a request may run past the deadline, so a long poll of the remaining time can still answer. */
+    private const DEADLINE_GRACE_SECONDS = 5;
+
+    /** Minimum seconds for reading the results of a successful run, even when the deadline is nearly used up. */
+    private const RESULTS_WINDOW_SECONDS = 30;
+
+    /** cURL errors raised before the request is sent: resolve proxy (5) or host (6), connect (7), TLS (35). */
+    private const UNSENT_CURL_ERRORS = [5, 6, 7, 35];
+
     /** Longest wait Apify allows per request. */
     private const MAX_WAIT_SECONDS = 60;
 
@@ -102,6 +112,7 @@ final class Client
         bool $includeSegments = true,
         ?int $runTimeout = null,
     ): array {
+        $deadline = microtime(true) + $this->config->timeout;
         $run = $this->start(
             $urls,
             $language,
@@ -120,7 +131,9 @@ final class Client
             $runTimeout,
         );
 
-        return $this->results($this->pollRun($run, null, true));
+        $run = $this->pollRun($run, null, true, $deadline);
+
+        return $this->readResults($run, max($deadline, microtime(true) + self::RESULTS_WINDOW_SECONDS));
     }
 
     /**
@@ -189,7 +202,12 @@ final class Client
             $options['query'] = ['timeout' => $limit];
         }
 
-        return $this->parseRun($this->request('POST', "/acts/{$actor}/runs", $options));
+        return $this->parseRun($this->request(
+            'POST',
+            "/acts/{$actor}/runs",
+            $options,
+            deadline: microtime(true) + $this->config->timeout,
+        ));
     }
 
     /**
@@ -201,7 +219,7 @@ final class Client
      */
     public function getRun(string $runId): Run
     {
-        return $this->fetchRun($runId);
+        return $this->fetchRun($runId, deadline: microtime(true) + $this->config->timeout);
     }
 
     /**
@@ -226,11 +244,11 @@ final class Client
      * @throws RateLimitException
      * @throws SpendingLimitException
      */
-    private function pollRun(Run|string $run, ?int $timeout, bool $abortOnExpiry): Run
+    private function pollRun(Run|string $run, ?int $timeout, bool $abortOnExpiry, ?float $deadline = null): Run
     {
-        $run = is_string($run) ? $this->fetchRun($run) : $run;
         $limit = $timeout ?? $this->config->timeout;
-        $deadline = time() + $limit;
+        $deadline ??= microtime(true) + $limit;
+        $run = is_string($run) ? $this->fetchRun($run, deadline: $deadline) : $run;
 
         while (true) {
             if ($run->isSuccessful()) {
@@ -248,7 +266,7 @@ final class Client
                 throw new ApiException($message, 0, null, $run->id, $statusMessage);
             }
 
-            $remaining = $deadline - time();
+            $remaining = (int) ceil($deadline - microtime(true));
 
             if ($remaining <= 0) {
                 $message = "Actor run did not finish within {$limit} seconds";
@@ -260,7 +278,18 @@ final class Client
                 throw new ApiException($message, 0, null, $run->id, $this->statusMessage($run));
             }
 
-            $run = $this->fetchRun($run->id, min(self::MAX_WAIT_SECONDS, $remaining));
+            $retrySkipped = false;
+
+            try {
+                $run = $this->fetchRun($run->id, min(self::MAX_WAIT_SECONDS, $remaining), $deadline, $retrySkipped);
+            } catch (ApiException $e) {
+                // The deadline ends the wait here; `transcribe()` must not leave the run running and billing.
+                if ($abortOnExpiry && ($retrySkipped || microtime(true) >= $deadline)) {
+                    $this->tryAbort($run->id);
+                }
+
+                throw $e;
+            }
         }
     }
 
@@ -293,7 +322,21 @@ final class Client
      */
     public function results(Run|string $run): array
     {
-        $run = is_string($run) ? $this->fetchRun($run) : $run;
+        $window = max($this->config->timeout, self::RESULTS_WINDOW_SECONDS);
+
+        return $this->readResults($run, microtime(true) + $window);
+    }
+
+    /**
+     * @return list<Transcript>
+     *
+     * @throws ApiException
+     * @throws RateLimitException
+     * @throws SpendingLimitException
+     */
+    private function readResults(Run|string $run, float $deadline): array
+    {
+        $run = is_string($run) ? $this->fetchRun($run, deadline: $deadline) : $run;
 
         if (! $run->isSuccessful()) {
             throw new ApiException(
@@ -308,7 +351,7 @@ final class Client
             throw new ApiException('Invalid API response: missing dataset ID', 0, null, $run->id);
         }
 
-        return $this->fetchTranscripts($run);
+        return $this->fetchTranscripts($run, $deadline);
     }
 
     /**
@@ -335,6 +378,7 @@ final class Client
                 [],
                 min(10, $this->config->requestTimeout),
                 $runId,
+                0,
             );
 
             return true;
@@ -420,11 +464,22 @@ final class Client
     /**
      * @param  int|null  $waitForFinish  Let Apify hold the request open for up to this many seconds.
      */
-    private function fetchRun(string $runId, ?int $waitForFinish = null): Run
-    {
+    private function fetchRun(
+        string $runId,
+        ?int $waitForFinish = null,
+        ?float $deadline = null,
+        bool &$retrySkipped = false,
+    ): Run {
         $options = $waitForFinish === null ? [] : ['query' => ['waitForFinish' => $waitForFinish]];
 
-        return $this->parseRun($this->request('GET', '/actor-runs/'.rawurlencode($runId), $options, null, $runId));
+        return $this->parseRun($this->request(
+            'GET',
+            '/actor-runs/'.rawurlencode($runId),
+            $options,
+            runId: $runId,
+            deadline: $deadline,
+            retrySkipped: $retrySkipped,
+        ));
     }
 
     /**
@@ -454,7 +509,7 @@ final class Client
     /**
      * @return list<Transcript>
      */
-    private function fetchTranscripts(Run $run): array
+    private function fetchTranscripts(Run $run, float $deadline): array
     {
         $items = $this->request(
             'GET',
@@ -462,6 +517,7 @@ final class Client
             ['query' => ['format' => 'json']],
             null,
             $run->id,
+            deadline: $deadline,
         );
 
         $transcripts = [];
@@ -521,6 +577,8 @@ final class Client
      * connection, because after a 5xx or a timeout the run may already exist and a repeat would bill it twice.
      * A 402 (usage or spending limit reached) is never retried.
      *
+     * With a deadline, no retry is started whose wait would pass it and each request's timeout is cut to the time left.
+     *
      * @param  array<string, mixed>  $options
      * @return array<mixed>
      *
@@ -534,23 +592,34 @@ final class Client
         array $options = [],
         ?int $timeout = null,
         ?string $runId = null,
+        ?int $maxRetries = null,
+        ?float $deadline = null,
+        bool &$retrySkipped = false,
     ): array {
+        $maxRetries ??= $this->config->maxRetries;
         $options['headers'] = [
             'Authorization' => 'Bearer '.$this->resolveApiKey(),
             'Accept' => 'application/json',
         ];
-        $options['timeout'] = $timeout ?? $this->config->requestTimeout;
+        $baseTimeout = $timeout ?? $this->config->requestTimeout;
 
         for ($attempt = 0; ; $attempt++) {
+            $options['timeout'] = $this->cappedTimeout($baseTimeout, $deadline);
+
             try {
                 $response = $this->http->request($method, rtrim($this->config->baseUrl, '/').$path, $options);
                 $decoded = json_decode($response->getBody()->getContents(), true, 512, JSON_THROW_ON_ERROR);
             } catch (BadResponseException $e) {
                 $status = $e->getResponse()->getStatusCode();
                 $retryable = $status === 429 || ($status >= 500 && $method !== 'POST');
-                $delay = $retryable && $attempt < $this->config->maxRetries
-                    ? $this->retryDelay($attempt, $status === 429 ? $this->retryAfter($e) : null)
+                $delay = $retryable && $attempt < $maxRetries
+                    ? $this->retryDelay($attempt, in_array($status, [429, 503], true) ? $this->retryAfter($e) : null)
                     : null;
+
+                if ($delay !== null && ! $this->endsBeforeDeadline($delay, $deadline)) {
+                    $retrySkipped = true;
+                    $delay = null;
+                }
 
                 if ($delay === null) {
                     $this->handleBadResponse($e, $attempt, $runId);
@@ -562,13 +631,19 @@ final class Client
             } catch (JsonException $e) {
                 throw new ApiException('Invalid API response: malformed JSON', 0, $e);
             } catch (GuzzleException $e) {
-                // A failed connection never reached the server, so it is safe to repeat even for POST.
-                $retryable = $e instanceof ConnectException || $method !== 'POST';
+                // A run start is only repeated when the request provably never reached the server.
+                $retryable = $method !== 'POST' || $this->neverSent($e);
 
-                if ($retryable && $attempt < $this->config->maxRetries) {
-                    ($this->sleeper)($this->retryDelay($attempt, null) ?? 0.0);
+                if ($retryable && $attempt < $maxRetries) {
+                    $delay = $this->retryDelay($attempt, null) ?? 0.0;
 
-                    continue;
+                    if ($this->endsBeforeDeadline($delay, $deadline)) {
+                        ($this->sleeper)($delay);
+
+                        continue;
+                    }
+
+                    $retrySkipped = true;
                 }
 
                 throw new ApiException('API request failed: '.$e->getMessage(), 0, $e);
@@ -580,6 +655,46 @@ final class Client
 
             return $decoded;
         }
+    }
+
+    /**
+     * True only when the failure proves that the request never reached the server, so repeating it cannot start a
+     * second run. A `ConnectException` alone is not enough: Guzzle 7 also throws it when a sent request times out
+     * (cURL error 28) or gets no reply (52).
+     */
+    private function neverSent(GuzzleException $e): bool
+    {
+        if (! $e instanceof ConnectException) {
+            return false;
+        }
+
+        if ($e instanceof ConnectTimeoutException) {
+            return true;
+        }
+
+        if (preg_match('/^cURL error (\d+):/', $e->getMessage(), $match) === 1) {
+            return in_array((int) $match[1], self::UNSENT_CURL_ERRORS, true);
+        }
+
+        return preg_match('/timed?[ -]?out/i', $e->getMessage()) !== 1;
+    }
+
+    /** The per-request timeout, cut to the time left until the deadline (plus a short grace period). */
+    private function cappedTimeout(int $timeout, ?float $deadline): int
+    {
+        if ($deadline === null) {
+            return $timeout;
+        }
+
+        $left = (int) ceil(max(0.0, $deadline - microtime(true))) + self::DEADLINE_GRACE_SECONDS;
+
+        return $timeout > 0 ? min($timeout, $left) : $left;
+    }
+
+    /** Whether a wait of this many seconds ends before the deadline. */
+    private function endsBeforeDeadline(float $delay, ?float $deadline): bool
+    {
+        return $deadline === null || microtime(true) + $delay < $deadline;
     }
 
     /**

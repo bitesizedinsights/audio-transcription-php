@@ -314,10 +314,12 @@ Scheduled calls with the same feed only pay for new episodes.
 Failed requests are retried automatically, by default up to 3 times with exponential backoff (1 s, 2 s, 4 s, each with 50 to 100 percent jitter, at most 30 s):
 
 - **Rate limits (429):** retried after at least the `Retry-After` time (seconds or HTTP-date; the backoff delay when the header is missing or invalid). If the server asks for more than `retryMaxDelay`, a `RateLimitException` is thrown right away.
-- **Server errors (5xx) and connection failures:** retried for reading results and polling.
-- **Starting a run** (`start()`, also `abort()`): only retried after a 429 or a failed connection. After a 5xx or a timeout the run may already exist, and a repeat would be billed twice, so the error is thrown instead.
+- **Server errors (5xx) and connection failures:** retried for reading results and polling. A `Retry-After` on a 503 is honoured the same way (a longer one than `retryMaxDelay` throws an `ApiException` right away).
+- **Starting a run (`start()`, also `abort()`):** only retried after a 429, or after a connection failure that shows the request was never sent (DNS, connect or TLS error, and on Guzzle 8 a connect timeout). After a 5xx or any other timeout the run may already exist, and a repeat would be billed twice, so the error is thrown instead. Guzzle 7 reports a connect timeout like a read timeout (cURL error 28), so there neither is repeated.
 - **Usage or spending limit (402):** never retried, a `SpendingLimitException` is thrown right away.
-- **Other errors (4xx):** never retried.
+- **Other errors (4xx, including 408):** never retried.
+
+**Overall time limit:** `Config::$timeout` also bounds the retries. For `transcribe()` it covers the run start, the wait for the run and all retries together. `start()`, `getRun()`, `wait()` and `results()` called on their own each get this limit (`wait()` uses its `$timeout` argument if given, `results()` allows at least 30 seconds), `abort()` has no overall limit. No retry is started whose wait would pass the limit, and the timeout of each request is cut to the time left plus 5 seconds. Within `transcribe()`, reading the results of a successful run always gets at least 30 seconds, so a call can take somewhat longer than `timeout`. If polling in `transcribe()` fails because this time is used up (a skipped retry, or a request that outlived it), the client aborts the run (best effort; `wait()` never does) and the error of that last request is thrown.
 
 ```php
 $client = (new Client(new Config(maxRetries: 5, retryBaseDelay: 2.0, retryMaxDelay: 60.0)))->setApifyKey($apiToken);
