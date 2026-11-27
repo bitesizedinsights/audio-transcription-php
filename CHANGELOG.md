@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Retry hook: an optional fourth `Client` constructor argument `$onRetry` receives a `DTO\RetryEvent` (method, path with masked IDs, retry number, delay, HTTP status or cURL error, `message()`; no token or query) before the wait of each retry, for logging. What it throws is ignored. The retry rules now live in one internal class, `Support\Retrier`.
 - `ApiException::$statusMessage` (?string, last constructor parameter, default null): the run's raw `statusMessage` (control characters stripped, capped at 2000 characters), set for failed, aborted and timed-out runs and for the run-not-finished error, together with `$runId`. `Run` gains a nullable `statusMessage`.
 - A per-call `runTimeout` argument (`?int`, last, optional) on `Client::transcribe()` and `Client::start()`. Precedence: per call, then `Config::$runTimeout`, then `Config::$timeout`; 0 sends no `timeout` query. Negative values throw `InvalidArgumentException`, also in `Config`.
 - `SpendingLimitException` (extends `ApiException`) for HTTP 402, when the Apify monthly usage or spending limit is reached. Code 402, `errorType` is the Apify error `type`, the message carries the API's message (control characters stripped, capped at 500 characters), `runId` is set where the run is known. 402 is never retried. Other statuses behave as before.
