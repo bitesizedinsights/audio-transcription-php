@@ -5,11 +5,13 @@
 Use it to transcribe public audio or video links and podcast feeds, with optional translation to English, speaker labels, subtitles, summaries, tags and sentiment. It does not upload local files or do live transcription.
 
 ## Quick facts
+<!-- llm:generated facts -->
 - Package: `bitesizedinsights/audio-transcription`
 - Install: `composer require bitesizedinsights/audio-transcription`
 - Requires: PHP ^8.3, `guzzlehttp/guzzle` ^7.0 || ^8.0
 - Namespace: `AudioTranscription`, entry class `AudioTranscription\Client`
 - Actor: `bite-sized-insights/transcription` (https://apify.com/bite-sized-insights/transcription)
+<!-- llm:end facts -->
 
 ## Install and authenticate
 ```bash
@@ -38,6 +40,7 @@ foreach ($transcripts as $transcript) {
 ```
 
 ## Client API
+<!-- llm:generated api -->
 - `Client::__construct(?Config $config = null, ?GuzzleHttp\ClientInterface $http = null, ?Closure $sleeper = null, ?Closure $onRetry = null)`
   - `$sleeper` (`(Closure(float): void)|null`): Waits the given seconds between retries; replaced in tests.
   - `$onRetry` (`(Closure(RetryEvent): void)|null`): Called before the wait of each retry, for logging. What it throws is ignored.
@@ -83,6 +86,7 @@ foreach ($transcripts as $transcript) {
   - `$splitOnSpeaker` (`bool`): Start a new chunk when the speaker changes (only with speaker labels).
   - `$pauseSeconds` (`float|null`): Start a new chunk after a silence of at least this many seconds.
   - Throws: `InvalidArgumentException` when a limit is not positive or the overlap is negative
+<!-- llm:end api -->
 - For long recordings or feeds use the asynchronous flow: `start()` (arguments of `transcribe()`), keep `$run->id`, then `wait()` and `results()`, in this or a later process. `transcribe()` is `results(wait(start(...)))` plus the abort on timeout, and every start is a separately billed run.
 - One run takes 1 to 100 files: links in `$urls` and episodes of `$feedUrls` together. Results are one `Transcript` per file, links first, then the episodes of each feed, newest first; an unreadable feed gives one failed row under the feed URL.
 - Checked client-side (`InvalidArgumentException`): `$urls` or `$feedUrls` given, `$maxEpisodesPerFeed` 1 to 50, `$runTimeout` not negative. All other argument limits are checked by the Actor.
@@ -105,6 +109,7 @@ foreach ($transcripts as $transcript) {
 | `$runTimeout` | not an input key: `timeout` query (seconds) of the run start | resolved value above 0 |
 
 ## Result objects
+<!-- llm:generated dto -->
 - `Chunk` (final readonly, JsonSerializable) - A run of consecutive transcript segments sized for retrieval (RAG): the unit that is embedded, with the time range and speakers needed to cite the exact moment. The segments themselves stay on the `Transcript` for playback.
   - Properties: `index: int`, `start: float`, `end: float`, `text: string`, `segmentIds: list<int>`, `speakers: list<string>`
     - `index`: Position of the chunk in the transcript, starting at 0.
@@ -163,12 +168,14 @@ foreach ($transcripts as $transcript) {
   - `saveSrt(string $path): void` - Write the SRT subtitles to a file.
   - `saveVtt(string $path): void` - Write the WebVTT subtitles to a file.
   - `getSegmentCount(): int` - Number of segments with text.
+<!-- llm:end dto -->
 - `toArray()` uses the Actor's snake_case dataset field names and `fromArray(toArray())` restores the object.
 - A file that cannot be transcribed does not throw: its row has status `Failed` with `errorCode` and `error`. Check the status of every row; `Partial` and `Skipped` rows are covered by `needsRerun()`.
 - `saveSrt()` and `saveVtt()` throw `RuntimeException` when the format was not requested or the file cannot be written.
 - `Segment::$speaker` is set only with `diarize`. `Transcript::chunks()` and `Chunker::chunk()` never split a segment.
 
 ## Enums
+<!-- llm:generated enums -->
 - `DiarizationStatus`: Ok ('ok'), SkippedTime ('skipped_time'), Failed ('failed')
 - `ErrorCode`: BlockedUrl ('blocked_url'), DownloadFailed ('download_failed'), TooLarge ('too_large'), UnsupportedFormat ('unsupported_format'), InvalidMedia ('invalid_media'), NoAudio ('no_audio'), TooLong ('too_long'), NoSpeech ('no_speech'), TranscriptionFailed ('transcription_failed'), ServiceUnavailable ('service_unavailable'), RunTimeLimit ('run_time_limit'), InvalidFeed ('invalid_feed'), NoEpisodes ('no_episodes')
 - `Language`: Auto ('auto'), Afrikaans ('af'), Albanian ('sq'), Amharic ('am'), Arabic ('ar'), Armenian ('hy'), Assamese ('as'), Azerbaijani ('az'), Bashkir ('ba'), Basque ('eu'), Belarusian ('be'), Bengali ('bn'), Bosnian ('bs'), Breton ('br'), Bulgarian ('bg'), Cantonese ('yue'), Catalan ('ca'), Chinese ('zh'), Croatian ('hr'), Czech ('cs'), Danish ('da'), Dutch ('nl'), English ('en'), Estonian ('et'), Faroese ('fo'), Finnish ('fi'), French ('fr'), Galician ('gl'), Georgian ('ka'), German ('de'), Greek ('el'), Gujarati ('gu'), HaitianCreole ('ht'), Hausa ('ha'), Hawaiian ('haw'), Hebrew ('he'), Hindi ('hi'), Hungarian ('hu'), Icelandic ('is'), Indonesian ('id'), Italian ('it'), Japanese ('ja'), Javanese ('jw'), Kannada ('kn'), Kazakh ('kk'), Khmer ('km'), Korean ('ko'), Lao ('lo'), Latin ('la'), Latvian ('lv'), Lingala ('ln'), Lithuanian ('lt'), Luxembourgish ('lb'), Macedonian ('mk'), Malagasy ('mg'), Malay ('ms'), Malayalam ('ml'), Maltese ('mt'), Maori ('mi'), Marathi ('mr'), Mongolian ('mn'), Myanmar ('my'), Nepali ('ne'), Norwegian ('no'), Nynorsk ('nn'), Occitan ('oc'), Pashto ('ps'), Persian ('fa'), Polish ('pl'), Portuguese ('pt'), Punjabi ('pa'), Romanian ('ro'), Russian ('ru'), Sanskrit ('sa'), Serbian ('sr'), Shona ('sn'), Sindhi ('sd'), Sinhala ('si'), Slovak ('sk'), Slovenian ('sl'), Somali ('so'), Spanish ('es'), Sundanese ('su'), Swahili ('sw'), Swedish ('sv'), Tagalog ('tl'), Tajik ('tg'), Tamil ('ta'), Tatar ('tt'), Telugu ('te'), Thai ('th'), Tibetan ('bo'), Turkish ('tr'), Turkmen ('tk'), Ukrainian ('uk'), Urdu ('ur'), Uzbek ('uz'), Vietnamese ('vi'), Welsh ('cy'), Yiddish ('yi'), Yoruba ('yo')
@@ -178,10 +185,12 @@ foreach ($transcripts as $transcript) {
 - `Sentiment`: Positive ('positive'), Neutral ('neutral'), Negative ('negative')
 - `SubtitleFormat`: Srt ('srt'), Vtt ('vtt')
 - `TranscriptStatus`: Success ('success'), Partial ('partial'), Skipped ('skipped'), Failed ('failed')
+<!-- llm:end enums -->
 - `Enum::tryFrom()` returns null for unknown values.
 - `Language` is optional convenience: `$language` also takes a supported code string such as `en`, `de`, `ja` or `pt`.
 
 ## Config, timeouts and retries
+<!-- llm:generated config -->
 - `Config(string $actorId = 'bite-sized-insights/transcription', string $baseUrl = 'https://api.apify.com/v2', int $timeout = 600, int $requestTimeout = 90, int $maxRetries = 3, float $retryBaseDelay = 1.0, float $retryMaxDelay = 30.0, ?int $runTimeout = null)`
 
 | Property | Type | Default | Meaning |
@@ -194,6 +203,7 @@ foreach ($transcripts as $transcript) {
 | `retryBaseDelay` | `float` | `1.0` | Seconds before the first retry; doubles with each further retry, with jitter. |
 | `retryMaxDelay` | `float` | `30.0` | Longest wait before a retry. A `Retry-After` above this is not waited out. |
 | `runTimeout` | `?int` | `null` | Apify's own time limit of the run in seconds, sent as the `timeout` query of the run start. Null = use `$timeout`, so a run cannot outlive the client's wait. 0 = send nothing and keep the Actor's own limit (300 s). Overridable per call. |
+<!-- llm:end config -->
 - `timeout` bounds one `transcribe()` call (run start, wait and retries). `start()`, `getRun()`, `wait()` (its `$timeout` if given), `results()` (at least 30 s) and `abort()` each get it on their own. `requestTimeout` limits one HTTP request.
 - Run time limit (`timeout` query of the run start only): `$runTimeout` argument, else `Config::$runTimeout`, else `Config::$timeout`; 0 sends nothing (the Actor's own limit).
 - Retried up to `maxRetries` times (0 turns retrying off): 429, 5xx and connection failures. Wait = `min(retryMaxDelay, retryBaseDelay * 2^attempt)` with 50 to 100 percent jitter, never shorter than `Retry-After` (seconds or HTTP date; honoured on 429 and 503). A `Retry-After` above `retryMaxDelay` is not waited out: the error is thrown at once. 402, 408 and other 4xx are never retried.
@@ -202,10 +212,12 @@ foreach ($transcripts as $transcript) {
 - The default run time limit follows `timeout` (600 s), which can cut long recordings or feeds short (an hour of audio takes about 8 to 20 minutes of run time): raise `timeout` or set `runTimeout`. `runTimeout: 0` keeps the Actor's own limit of 300 s.
 
 ## Errors
+<!-- llm:generated errors -->
 - `AudioTranscription\Exception\ApiException` (extends `Exception`) - properties: `runId: string|null`, `statusMessage: string|null`
   - `MissingApiKeyException`
   - `RateLimitException` - properties: `retryAfter: int`
   - `SpendingLimitException` - properties: `errorType: string|null`. The Apify account has reached its monthly usage or spending limit (HTTP 402). Never retried: raise the limit or wait for the next billing cycle. The exception code is 402.
+<!-- llm:end errors -->
 - `InvalidArgumentException`: neither `$urls` nor `$feedUrls`, `$maxEpisodesPerFeed` out of range or negative `$runTimeout`; thrown before any request.
 - `ApiException`: other HTTP errors (status in `getCode()`), connection failures, malformed JSON, run FAILED, ABORTED or TIMED-OUT, run not finished in time (the message ends with "and was aborted" if `transcribe()` could abort it; `wait()` never aborts), results of a run that has not succeeded, missing dataset ID, unmappable dataset item (the message names its index). For a failed run the message is `Actor run ended with status X: <statusMessage>` when the run has one (control characters stripped, capped at 500 characters in the message and 2000 in `$statusMessage`). `$runId` is set when known.
 - `MissingApiKeyException`: no token configured.

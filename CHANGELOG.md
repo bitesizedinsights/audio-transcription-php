@@ -22,6 +22,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- `llm.txt` has a fixed outline; its API, DTO, enum, `Config` and exception reference is generated from the code (`composer llm`) and `composer check` fails when it is out of date.
 - A failed, aborted or timed-out run now reports the Actor's own reason: the message is `Actor run ended with status X: <statusMessage>` when the run has a non-empty string `statusMessage` (control characters stripped, capped at 500 characters), unchanged otherwise.
 - Behavior change: the run start now sends Apify's run time limit (`timeout` query, seconds) and defaults it to `Config::$timeout` (600 s), so a run can no longer outlive the client's wait; before, the Actor's own 300 s limit applied unless `Config::$runTimeout` was set. Long recordings and feeds may need a higher `timeout`/`runTimeout`; opt out with `runTimeout: 0` to keep the Actor's own limit.
 - `transcribe()` now aborts the run (best effort, short request timeout, errors ignored) when `Config::$timeout` expires, so an orphaned run no longer keeps running and billing. The `ApiException` says "... and was aborted" only if the abort was accepted and carries `$runId`. `wait()` does not abort; call `abort()` yourself.
