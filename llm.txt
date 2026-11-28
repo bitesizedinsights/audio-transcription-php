@@ -2,68 +2,246 @@
 
 > PHP client for audio and video transcription (speech to text, SRT/VTT subtitles) via Apify, returns typed DTOs.
 
-Key facts:
+Use it to transcribe public audio or video links and podcast feeds, with optional translation to English, speaker labels, subtitles, summaries, tags and sentiment. It does not upload local files or do live transcription.
+
+## Quick facts
 - Package: `bitesizedinsights/audio-transcription`
 - Install: `composer require bitesizedinsights/audio-transcription`
-- PHP: ^8.3, Guzzle ^7 or ^8
-- Namespace: `AudioTranscription`
-- Entry class: `AudioTranscription\Client`
-- Auth: Apify API token, set via `Client::setApifyKey()`, falls back to env `APIFY_API_TOKEN` or `APIFY_TOKEN`
+- Requires: PHP ^8.3, `guzzlehttp/guzzle` ^7.0 || ^8.0
+- Namespace: `AudioTranscription`, entry class `AudioTranscription\Client`
+- Actor: `bite-sized-insights/transcription` (https://apify.com/bite-sized-insights/transcription)
 
-## Docs
-- [README](https://github.com/bitesizedinsights/audio-transcription-php/blob/master/README.md): usage
-- [Actor](https://apify.com/bite-sized-insights/transcription): the underlying Apify Actor
+## Install and authenticate
+```bash
+composer require bitesizedinsights/audio-transcription
+```
 
-## API
-- `Client::__construct(?Config $config = null, ?GuzzleHttp\ClientInterface $http = null, ?Closure $sleeper = null, ?Closure $onRetry = null)` - `$sleeper` is a `Closure(float $seconds): void` that waits between retries (default `usleep`); inject a no-op in tests
-- `Client::setApifyKey(string $apiKey): static` - sets the Apify API key; without it `APIFY_API_TOKEN` or `APIFY_TOKEN` is read from the environment, and `MissingApiKeyException` is thrown on the first API call if neither is set
-- `Client::transcribe(array $urls = [], Language|string $language = Language::Auto, bool $translateToEnglish = false, array $subtitleFormats = [], bool $diarize = false, ?int $numSpeakers = null, int $maxMinutesPerFile = 60, bool $withSummary = false, bool $withTags = false, bool $with5w1h = false, bool $withSentiment = false, array $feedUrls = [], int $maxEpisodesPerFeed = 5, bool $includeSegments = true): Transcript[]` - `$language` is a language code string such as 'en', 'de', 'ja', 'pt' (trimmed; '' means 'auto'; must be one of the Actor's supported codes, others are rejected by the Actor, not validated client-side) or a `Language` case; `$includeSegments = false` sends includeSegments=false and returns rows with text and subtitles but an empty `segments` list (smaller); starts one run for all URLs (1-100, links and feed episodes together at most 100), waits for it, returns one Transcript per URL
-- `Client::start(...same arguments as transcribe(), including the last optional ?int $runTimeout = null): Run` - starts the run and returns at once; `getRun(string $runId): Run` - one lookup; `wait(Run|string $run, ?int $timeout = null): Run` - polls until SUCCEEDED, throws ApiException on FAILED/ABORTED/TIMED-OUT or timeout (default Config::$timeout), keeps polling on ABORTING/TIMING-OUT; `results(Run|string $run): Transcript[]` - dataset of a SUCCEEDED run, ApiException otherwise; `abort(Run|string $run): Run`; `transcribe()` is results(wait(start(...))); POST (start, abort) is retried only on 429 or a failed connection
-- `Config(string $actorId = 'bite-sized-insights/transcription', string $baseUrl = 'https://api.apify.com/v2', int $timeout = 600, int $requestTimeout = 90, int $maxRetries = 3, float $retryBaseDelay = 1.0, float $retryMaxDelay = 30.0, ?int $runTimeout = null)` - `$timeout` is the seconds `wait()`/`transcribe()` wait for a run; `$requestTimeout` is per HTTP request; `$maxRetries` (0 turns retrying off), `$retryBaseDelay` (doubles per retry, with jitter) and `$retryMaxDelay` (a longer Retry-After is not waited out) control retries of 429, 5xx and connection failures, where the run-start POST is only retried on 429 or a failed connection; `$runTimeout` is Apify's own run time limit in seconds, sent as the `timeout` query parameter of the run-start POST only; order: transcribe()/start(..., ?int $runTimeout = null) > Config::$runTimeout > Config::$timeout (so a run cannot outlive the client wait; default 600 s, which can cut long recordings or feeds short: raise $timeout or set runTimeout, runTimeout 0 = send nothing and keep the Actor's own limit of 300 s); a $timeout of 0 or less sends nothing; negative values throw InvalidArgumentException
-- Retry safety and time limit: the run-start POST is repeated only after a 429 or a connection failure that shows the request was never sent (cURL errors 5, 6, 7, 35, Guzzle 8 `ConnectTimeoutException`, or a non-timeout connection failure without a cURL code; on Guzzle 7 never after cURL error 28); `Retry-After` is honoured on 429 and 503 (above `retryMaxDelay` the error is thrown); 408 and other 4xx are never retried. `Config::$timeout` covers one `transcribe()` call (start, wait, retries); `start()`, `getRun()`, `wait()` (its `$timeout` if given), `results()` (at least 30 s) and `abort()` each get it on their own. A retry whose wait would pass the limit is skipped and each request timeout is cut to the time left plus 5 s; in `transcribe()`, reading the results of a successful run keeps at least 30 s, and if polling fails because the time is used up the run is aborted best effort (never by `wait()`) and the last request's error is thrown
-- Retry hook: the fourth `Client::__construct` argument `?Closure $onRetry` is called with a `RetryEvent` (`AudioTranscription\DTO\RetryEvent`) before the wait of each retry; final readonly: `string $method`, `string $path` (IDs masked as `{id}`), `int $retry` (from 1), `int $maxRetries`, `float $delay`, `?int $status`, `?int $curlError`, `message(): string`; holds no token, query or body; what the callback throws is ignored. A `Retry-After` above `retryMaxDelay` is never clamped: the error is thrown at once.
-- DTOs (all `final readonly`, `fromArray(array)`):
-  - `Transcript`: url: string, status: TranscriptStatus, translated: bool, transcribedSeconds: float, minutesTranscribed: int, truncated: bool, segments: Segment[], language: ?string, languageProbability: ?float, durationSeconds: ?float, text: ?string, speakers: ?int, diarization: ?DiarizationStatus, srt: ?string, vtt: ?string, errorCode: ?string, error: ?string, summary: ?Summary, tags: ?Tags, fiveW1h: ?array, sentiment: ?SentimentResult, analysisTruncated: bool; chunks: Transcript::chunks(maxSeconds=60.0, maxCharacters=1000, overlapSegments=0, splitOnSpeaker=true, pauseSeconds=null): Chunk[] (segments are never split; Chunk: index: int, start: float, end: float, text: string, segmentIds: int[], speakers: string[]; getDuration(), getSpeaker(): ?string, toArray()), Transcript::getChunkUrl(Chunk): string; helpers Segment::getTimestamp(): string, Transcript::getSegmentUrl(Segment): string, getTimestampedText(): string, saveSrt(path), saveVtt(path) (RuntimeException if not requested); podcast feeds: transcribe(urls=[], ..., feedUrls: string[] = [], maxEpisodesPerFeed: int = 5 (1-50)); urls or feedUrls required (InvalidArgumentException), one Transcript per file (links first, then episodes newest first; an unreadable feed gives one failed row); Transcript adds minutesCached: int, message: ?string, sourceFeed/episodeTitle/episodePublished/episodeGuid: ?string, isSkipped(), needsRerun() (partial or skipped: call again with the same arguments, finished work is cached 90 days and not billed twice), getEpisodePublishedAt(); TranscriptStatus::Skipped; ErrorCode RunTimeLimit, InvalidFeed, NoEpisodes; serialization: all DTOs implement JsonSerializable and toArray() in the Actor's snake_case shape, fromArray(toArray()) restores them; helpers isSuccessful(), isPartial(), isFailed(), getErrorCode(): ?ErrorCode, getSummaryText(): ?string, getTags(): string[], getSentiment(): ?Sentiment, getSegmentCount(): int
-  - `Run`: id: string, status: RunStatus, defaultDatasetId: ?string, startedAt: ?string, finishedAt: ?string, statusMessage: ?string; isFinished(), isSuccessful(), toArray() (Apify field names), fromArray()
-  - `Segment`: id: int, start: float, end: float, text: string, speaker: ?string (set with diarize); helper getDuration(): float
-  - `Summary`: summary: string, originalLength: ?int, summaryLength: ?int, compressionRatio: ?float
-  - `Tags`: tags: string[], count: int
-  - `SentimentResult`: sentiment: ?Sentiment, confidence: ?float
-- Enums:
-  - `Language`: convenience enum, Auto ('auto') plus named codes, e.g. English ('en'), German ('de'), Cantonese ('yue'); optional, because `language` also takes a supported code string such as 'en', 'de', 'ja', 'pt'
-  - `SubtitleFormat`: Srt ('srt'), Vtt ('vtt')
-  - `TranscriptStatus`: Success, Partial, Skipped, Failed
-  - `DiarizationStatus`: Ok, SkippedTime, Failed
-  - `ErrorCode`: BlockedUrl, DownloadFailed, TooLarge, UnsupportedFormat, InvalidMedia, NoAudio, TooLong, NoSpeech, TranscriptionFailed, ServiceUnavailable, RunTimeLimit, InvalidFeed, NoEpisodes
-  - `Sentiment`: Positive, Neutral, Negative
-  - `RunStatus`: Ready, Running, Succeeded, Failed, Aborting, Aborted, TimingOut ('TIMING-OUT'), TimedOut ('TIMED-OUT'); isFinished(), isFailure()
-- Exceptions:
-  - `RateLimitException` (extends ApiException, has `retryAfter` seconds, the backoff delay when the Retry-After header is missing or invalid): HTTP 429; Retry-After is parsed as seconds or HTTP-date, a missing or invalid header falls back to the backoff delay
-  - `SpendingLimitException` (extends ApiException, final; code 402, `?string $errorType` = Apify error type, message carries the API message, `runId` set when a run is known): HTTP 402, Apify monthly usage or spending limit reached; never retried; catch it before ApiException
-  - `ApiException` (has `?string $runId` and `?string $statusMessage`; for a failed run the message is 'Actor run ended with status X: <statusMessage>' when the run has a non-empty string statusMessage (control chars stripped, max 500 chars in the message), property statusMessage holds the raw reason capped at 2000, null when absent, also set on the run-not-finished error from the last polled run): other HTTP errors, connection failures, malformed JSON, run status FAILED/ABORTED/TIMED-OUT, run not finished within Config::$timeout (transcribe() then aborts the run best effort and the message ends with 'and was aborted' if that worked; wait() never aborts), missing dataset ID, unmappable dataset item (message names the index)
-  - A file that cannot be transcribed does not throw; its Transcript has status Failed with errorCode and error
+- The Apify API token is set only with `Client::setApifyKey(string $apiKey): static`. There is no constructor argument and no `Config` property for it.
+- Without `setApifyKey()` the token is read lazily from `APIFY_API_TOKEN`, then `APIFY_TOKEN`. If both are unset or empty, `AudioTranscription\Exception\MissingApiKeyException` is thrown on the first API call, before any HTTP request.
 
-## Limits
-- Free Apify plan: 6 runs in total, each transcribing 1 file of up to 10 minutes (60 minutes altogether); Console test runs have the same cap
-
-## Example
-
+## Minimal example
 ```php
-<?php
-
 use AudioTranscription\Client;
 use AudioTranscription\SubtitleFormat;
 
-$client = (new Client())->setApifyKey(getenv('APIFY_TOKEN'));
+$client = (new Client())->setApifyKey(getenv('APIFY_API_TOKEN'));
 
 $transcripts = $client->transcribe(
     urls: ['https://example.com/podcast.mp3'],
     language: 'pt', // a supported language code such as en, de, ja, pt; or a Language case
     subtitleFormats: [SubtitleFormat::Srt],
-    includeSegments: false, // optional: smaller rows without the segment list
 );
 
 foreach ($transcripts as $transcript) {
     echo $transcript->isSuccessful() ? $transcript->text : $transcript->error, "\n";
 }
 ```
+
+## Client API
+- `Client::__construct(?Config $config = null, ?GuzzleHttp\ClientInterface $http = null, ?Closure $sleeper = null, ?Closure $onRetry = null)`
+  - `$sleeper` (`(Closure(float): void)|null`): Waits the given seconds between retries; replaced in tests.
+  - `$onRetry` (`(Closure(RetryEvent): void)|null`): Called before the wait of each retry, for logging. What it throws is ignored.
+- `Client::setApifyKey(string $apiKey): static` - Set the Apify API key. Without it, `APIFY_API_TOKEN` or `APIFY_TOKEN` from the environment is used.
+- `Client::transcribe(array $urls = [], Language|string $language = Language::Auto, bool $translateToEnglish = false, array $subtitleFormats = [], bool $diarize = false, ?int $numSpeakers = null, int $maxMinutesPerFile = 60, bool $withSummary = false, bool $withTags = false, bool $with5w1h = false, bool $withSentiment = false, array $feedUrls = [], int $maxEpisodesPerFeed = 5, bool $includeSegments = true, ?int $runTimeout = null): list<Transcript>` - Transcribe audio or video files and return one result per URL.
+  - `$urls` (`list<string>`): Public http(s) links, up to 100, up to 300 MB each. Needed unless `$feedUrls` is given.
+  - `$language` (`Language|string`): One of the Actor's supported codes such as `en`, `de`, `ja`, `pt` (not validated here), or a `Language` case; `auto` (or an empty string) detects it.
+  - `$translateToEnglish` (`bool`): Return the transcript translated into English.
+  - `$subtitleFormats` (`list<SubtitleFormat>`): Also return subtitles in these formats.
+  - `$diarize` (`bool`): Label segments and subtitle cues with their speaker.
+  - `$numSpeakers` (`int|null`): Known number of speakers, 1 to 20; needs `$diarize`.
+  - `$maxMinutesPerFile` (`int`): Cut longer recordings after this many minutes, 1 to 120.
+  - `$withSummary` (`bool`): Add a summary of each transcript.
+  - `$withTags` (`bool`): Add topic tags for each transcript.
+  - `$with5w1h` (`bool`): Add who, what, when, where, why and how of each transcript.
+  - `$withSentiment` (`bool`): Add the overall sentiment of each transcript.
+  - `$feedUrls` (`list<string>`): RSS or Atom feeds of podcasts, up to 20: their newest episodes are transcribed too.
+  - `$maxEpisodesPerFeed` (`int`): Newest episodes per feed, 1 to 50. Links and episodes make at most 100 files.
+  - `$includeSegments` (`bool`): Return the timestamped segment list; off gives smaller rows with text and subtitles only.
+  - `$runTimeout` (`int|null`): Apify run time limit in seconds for this call, 0 = the Actor's own limit; null = `Config::$runTimeout`, which itself defaults to `Config::$timeout`.
+  - Returns: One per file (and one failed row per feed that could not be read), links first.
+  - Throws: `InvalidArgumentException` when neither `$urls` nor `$feedUrls` is given, or `$maxEpisodesPerFeed` is out of range; `ApiException`; `RateLimitException`; `SpendingLimitException`
+- `Client::start(array $urls = [], Language|string $language = Language::Auto, bool $translateToEnglish = false, array $subtitleFormats = [], bool $diarize = false, ?int $numSpeakers = null, int $maxMinutesPerFile = 60, bool $withSummary = false, bool $withTags = false, bool $with5w1h = false, bool $withSentiment = false, array $feedUrls = [], int $maxEpisodesPerFeed = 5, bool $includeSegments = true, ?int $runTimeout = null): Run` - Start a transcription run and return at once; the run keeps going on Apify. Take the arguments of `transcribe()`. Keep `$run->id`, then collect the transcripts with `wait()` and `results()`, in this or a later process.
+  - `$urls` (`list<string>`)
+  - `$subtitleFormats` (`list<SubtitleFormat>`)
+  - `$feedUrls` (`list<string>`)
+  - `$runTimeout` (`int|null`): Apify run time limit in seconds for this call, 0 = the Actor's own limit; null = `Config::$runTimeout`, which itself defaults to `Config::$timeout`.
+  - Throws: `InvalidArgumentException` when neither `$urls` nor `$feedUrls` is given, or `$maxEpisodesPerFeed` is out of range; `ApiException`; `RateLimitException`; `SpendingLimitException`
+- `Client::getRun(string $runId): Run` - Look a run up once, without waiting for it.
+  - Throws: `ApiException`; `RateLimitException`; `SpendingLimitException`
+- `Client::wait(Run|string $run, ?int $timeout = null): Run` - Wait until the run has finished successfully. Accepts the run from `start()` or just its ID.
+  - `$timeout` (`int|null`): Seconds to wait at most; defaults to `Config::$timeout`.
+  - Throws: `ApiException` when the run ends as FAILED, ABORTED or TIMED-OUT, or does not finish in time; `RateLimitException`; `SpendingLimitException`
+- `Client::results(Run|string $run): list<Transcript>` - Read the transcripts of a successful run: one per file in dataset order, like `transcribe()`. Accepts the run or just its ID.
+  - Throws: `ApiException` when the run has not succeeded (call `wait()` first) or the dataset cannot be mapped; `RateLimitException`; `SpendingLimitException`
+- `Client::abort(Run|string $run): Run` - Ask Apify to stop a run. Returns the run in its new state, usually ABORTING or ABORTED.
+  - Throws: `ApiException`; `RateLimitException`; `SpendingLimitException`
+- `Chunker::chunk(array $segments, float $maxSeconds = 60.0, int $maxCharacters = 1000, int $overlapSegments = 0, bool $splitOnSpeaker = true, ?float $pauseSeconds = null): list<Chunk>` (static)
+  - `$segments` (`list<Segment>`)
+  - `$maxSeconds` (`float`): Longest chunk, from the start of its first to the end of its last segment.
+  - `$maxCharacters` (`int`): Longest chunk text in characters.
+  - `$overlapSegments` (`int`): Segments repeated at the start of the next chunk when a size limit closes a chunk. Never carried over a speaker change or a pause.
+  - `$splitOnSpeaker` (`bool`): Start a new chunk when the speaker changes (only with speaker labels).
+  - `$pauseSeconds` (`float|null`): Start a new chunk after a silence of at least this many seconds.
+  - Throws: `InvalidArgumentException` when a limit is not positive or the overlap is negative
+- For long recordings or feeds use the asynchronous flow: `start()` (arguments of `transcribe()`), keep `$run->id`, then `wait()` and `results()`, in this or a later process. `transcribe()` is `results(wait(start(...)))` plus the abort on timeout, and every start is a separately billed run.
+- One run takes 1 to 100 files: links in `$urls` and episodes of `$feedUrls` together. Results are one `Transcript` per file, links first, then the episodes of each feed, newest first; an unreadable feed gives one failed row under the feed URL.
+- Checked client-side (`InvalidArgumentException`): `$urls` or `$feedUrls` given, `$maxEpisodesPerFeed` 1 to 50, `$runTimeout` not negative. All other argument limits are checked by the Actor.
+- A language string is only trimmed (`''` means `auto`); a code the Actor does not support fails the run. Regional codes such as `pt-BR` are not supported.
+- `needsRerun()` is true for `Partial` and `Skipped` rows: call again with the same arguments. Finished work is cached for 90 days and is not billed twice (`minutesCached`).
+- Run IDs are not validated by the client, and `getRun()`, `wait()`, `results()` and `abort()` do not check which Actor a run belongs to: pass only IDs of your own transcription runs.
+
+## Input mapping
+| PHP argument | Actor input key | Sent when |
+|---|---|---|
+| `$urls` | `urls` | non-empty |
+| `$language` | `language` (code string) | always |
+| `$maxMinutesPerFile` | `maxMinutesPerFile` | always |
+| `$translateToEnglish`, `$diarize` | `translateToEnglish`, `diarize` | true |
+| `$subtitleFormats` | `subtitleFormats` (enum values) | non-empty |
+| `$numSpeakers` | `numSpeakers` | not null |
+| `$withSummary`, `$withTags`, `$with5w1h`, `$withSentiment` | `withSummary`, `withTags`, `with5w1h`, `withSentiment` | true |
+| `$feedUrls`, `$maxEpisodesPerFeed` | `feedUrls`, `maxEpisodesPerFeed` | `$feedUrls` non-empty |
+| `$includeSegments` | `includeSegments` | false |
+| `$runTimeout` | not an input key: `timeout` query (seconds) of the run start | resolved value above 0 |
+
+## Result objects
+- `Chunk` (final readonly, JsonSerializable) - A run of consecutive transcript segments sized for retrieval (RAG): the unit that is embedded, with the time range and speakers needed to cite the exact moment. The segments themselves stay on the `Transcript` for playback.
+  - Properties: `index: int`, `start: float`, `end: float`, `text: string`, `segmentIds: list<int>`, `speakers: list<string>`
+    - `index`: Position of the chunk in the transcript, starting at 0.
+    - `text`: The segment texts joined with a space, without speaker labels.
+    - `segmentIds`: `Segment::$id` of every segment in the chunk, in order.
+    - `speakers`: Distinct speaker labels in order of appearance; empty without diarization.
+  - Methods: `toArray(): array<string, mixed>`
+  - `getDuration(): float` - Length of the chunk in seconds.
+  - `getSpeaker(): ?string` - The speaker label when the whole chunk has one speaker, otherwise null.
+- `RetryEvent` (final readonly) - A failed API request the client is about to repeat, passed to the `$onRetry` callback of the `Client`. It is safe to log: it holds no token, query, request or response body, and the IDs in the path are masked.
+  - Properties: `method: string`, `path: string`, `retry: int`, `maxRetries: int`, `delay: float`, `status: int|null`, `curlError: int|null`
+    - `method`: HTTP method.
+    - `path`: API path with IDs masked, such as `/actor-runs/{id}`.
+    - `retry`: Number of the coming retry, starting at 1.
+    - `maxRetries`: The most retries of this request.
+    - `delay`: Seconds the client waits before this retry.
+    - `status`: HTTP status of the failed request; null without an HTTP error response.
+    - `curlError`: cURL error number of a failure without an HTTP status, when known.
+  - `message(): string` - One log line, such as `Retry 1/3 of GET /actor-runs/{id} in 1.0 s after HTTP 503`.
+- `Run` (final readonly, JsonSerializable) - Handle of an Apify run: keep `$id` to look the run up or collect its results later.
+  - Properties: `id: string`, `status: RunStatus`, `defaultDatasetId: ?string`, `startedAt: ?string`, `finishedAt: ?string`, `statusMessage: ?string`
+  - Methods: `static fromArray(array $data): Run`, `isFinished(): bool`, `isSuccessful(): bool`
+  - `toArray(): array<string, mixed>` - Apify's field names, so the result can be passed back to `fromArray()`.
+- `Segment` (final readonly, JsonSerializable)
+  - Properties: `id: int`, `start: float`, `end: float`, `text: string`, `speaker: ?string`
+  - Methods: `static fromArray(array $data): Segment`
+  - `toArray(): array<string, mixed>` - The Actor's field names, so the result can be passed back to `fromArray()`.
+  - `getTimestamp(): string` - Start time as `m:ss`, or `h:mm:ss` from one hour on, for example `1:05` or `1:02:03`.
+  - `getDuration(): float` - Length of the segment in seconds.
+- `SentimentResult` (final readonly, JsonSerializable)
+  - Properties: `sentiment: Sentiment|null`, `confidence: ?float`
+    - `sentiment`: Null when the service returned a label this library does not know.
+  - Methods: `static fromArray(array $data): SentimentResult`
+  - `toArray(): array<string, mixed>` - The Actor's field names, so the result can be passed back to `fromArray()`. An unknown label (null sentiment) is stored as an empty string and read back as null.
+- `Summary` (final readonly, JsonSerializable)
+  - Properties: `summary: string`, `originalLength: ?int`, `summaryLength: ?int`, `compressionRatio: ?float`
+  - Methods: `static fromArray(array $data): Summary`
+  - `toArray(): array<string, mixed>` - The Actor's field names, so the result can be passed back to `fromArray()`.
+- `Tags` (final readonly, JsonSerializable)
+  - Properties: `tags: list<string>`, `count: int`
+  - Methods: `static fromArray(array $data): Tags`
+  - `toArray(): array{tags: list<string>, count: int}` - The Actor's field names, so the result can be passed back to `fromArray()`.
+- `Transcript` (final readonly, JsonSerializable)
+  - Properties: `url: string`, `status: TranscriptStatus`, `translated: bool`, `transcribedSeconds: float`, `minutesTranscribed: int`, `truncated: bool`, `segments: list<Segment>`, `language: ?string`, `languageProbability: ?float`, `durationSeconds: ?float`, `text: ?string`, `speakers: ?int`, `diarization: ?DiarizationStatus`, `srt: ?string`, `vtt: ?string`, `errorCode: ?string`, `error: ?string`, `summary: ?Summary`, `tags: ?Tags`, `fiveW1h: array<mixed>|null`, `sentiment: ?SentimentResult`, `analysisTruncated: bool`, `minutesCached: int`, `message: ?string`, `sourceFeed: ?string`, `episodeTitle: ?string`, `episodePublished: ?string`, `episodeGuid: ?string`
+    - `fiveW1h`: Who, what, when, where, why and how, as returned by the Actor.
+  - Methods: `static fromArray(array $data): Transcript`, `isSuccessful(): bool`, `isPartial(): bool`, `isFailed(): bool`, `getSummaryText(): ?string`, `getTags(): list<string>`, `getSentiment(): ?Sentiment`
+  - `toArray(): array<string, mixed>` - The Actor's dataset row shape (snake_case keys), so `Transcript::fromArray($t->toArray())` restores an equal transcript. Use it, or `json_encode($transcript)`, to store transcripts in a database, cache or queue.
+  - `isSkipped(): bool` - Not started because the run's time limit was too close; run the same input again.
+  - `needsRerun(): bool` - True for `Partial` and `Skipped`: running the same input again continues where this one stopped.
+  - `getEpisodePublishedAt(): ?DateTimeImmutable` - The episode's publication time, null for plain links or when the feed gave none.
+  - `getErrorCode(): ?ErrorCode` - The failure reason as enum, or null when the file did not fail or the code is not known to this library.
+  - `getSegmentUrl(Segment $segment): string` - The media URL with a media fragment (`#t=SECONDS`) that starts playback at the segment, for HTML5 audio and video players. Any fragment already on the URL is replaced.
+  - `getChunkUrl(Chunk $chunk): string` - Like `getSegmentUrl()`, for the start of a chunk, to cite where a retrieved chunk begins.
+  - `chunks(float $maxSeconds = 60.0, int $maxCharacters = 1000, int $overlapSegments = 0, bool $splitOnSpeaker = true, ?float $pauseSeconds = null): list<Chunk>` - Group the segments into chunks for retrieval (RAG), each with its time range, segment IDs and speakers. A segment is never split. A chunk is closed when the next segment would push it over `$maxSeconds` or `$maxCharacters`, when the speaker changes (`$splitOnSpeaker`, needs `diarize`) or after a pause of at least `$pauseSeconds`.
+  - `getTimestampedText(): string` - One line per segment, `[m:ss] text` (`[m:ss] SPEAKER_00: text` with speaker labels).
+  - `saveSrt(string $path): void` - Write the SRT subtitles to a file.
+  - `saveVtt(string $path): void` - Write the WebVTT subtitles to a file.
+  - `getSegmentCount(): int` - Number of segments with text.
+- `toArray()` uses the Actor's snake_case dataset field names and `fromArray(toArray())` restores the object.
+- A file that cannot be transcribed does not throw: its row has status `Failed` with `errorCode` and `error`. Check the status of every row; `Partial` and `Skipped` rows are covered by `needsRerun()`.
+- `saveSrt()` and `saveVtt()` throw `RuntimeException` when the format was not requested or the file cannot be written.
+- `Segment::$speaker` is set only with `diarize`. `Transcript::chunks()` and `Chunker::chunk()` never split a segment.
+
+## Enums
+- `DiarizationStatus`: Ok ('ok'), SkippedTime ('skipped_time'), Failed ('failed')
+- `ErrorCode`: BlockedUrl ('blocked_url'), DownloadFailed ('download_failed'), TooLarge ('too_large'), UnsupportedFormat ('unsupported_format'), InvalidMedia ('invalid_media'), NoAudio ('no_audio'), TooLong ('too_long'), NoSpeech ('no_speech'), TranscriptionFailed ('transcription_failed'), ServiceUnavailable ('service_unavailable'), RunTimeLimit ('run_time_limit'), InvalidFeed ('invalid_feed'), NoEpisodes ('no_episodes')
+- `Language`: Auto ('auto'), Afrikaans ('af'), Albanian ('sq'), Amharic ('am'), Arabic ('ar'), Armenian ('hy'), Assamese ('as'), Azerbaijani ('az'), Bashkir ('ba'), Basque ('eu'), Belarusian ('be'), Bengali ('bn'), Bosnian ('bs'), Breton ('br'), Bulgarian ('bg'), Cantonese ('yue'), Catalan ('ca'), Chinese ('zh'), Croatian ('hr'), Czech ('cs'), Danish ('da'), Dutch ('nl'), English ('en'), Estonian ('et'), Faroese ('fo'), Finnish ('fi'), French ('fr'), Galician ('gl'), Georgian ('ka'), German ('de'), Greek ('el'), Gujarati ('gu'), HaitianCreole ('ht'), Hausa ('ha'), Hawaiian ('haw'), Hebrew ('he'), Hindi ('hi'), Hungarian ('hu'), Icelandic ('is'), Indonesian ('id'), Italian ('it'), Japanese ('ja'), Javanese ('jw'), Kannada ('kn'), Kazakh ('kk'), Khmer ('km'), Korean ('ko'), Lao ('lo'), Latin ('la'), Latvian ('lv'), Lingala ('ln'), Lithuanian ('lt'), Luxembourgish ('lb'), Macedonian ('mk'), Malagasy ('mg'), Malay ('ms'), Malayalam ('ml'), Maltese ('mt'), Maori ('mi'), Marathi ('mr'), Mongolian ('mn'), Myanmar ('my'), Nepali ('ne'), Norwegian ('no'), Nynorsk ('nn'), Occitan ('oc'), Pashto ('ps'), Persian ('fa'), Polish ('pl'), Portuguese ('pt'), Punjabi ('pa'), Romanian ('ro'), Russian ('ru'), Sanskrit ('sa'), Serbian ('sr'), Shona ('sn'), Sindhi ('sd'), Sinhala ('si'), Slovak ('sk'), Slovenian ('sl'), Somali ('so'), Spanish ('es'), Sundanese ('su'), Swahili ('sw'), Swedish ('sv'), Tagalog ('tl'), Tajik ('tg'), Tamil ('ta'), Tatar ('tt'), Telugu ('te'), Thai ('th'), Tibetan ('bo'), Turkish ('tr'), Turkmen ('tk'), Ukrainian ('uk'), Urdu ('ur'), Uzbek ('uz'), Vietnamese ('vi'), Welsh ('cy'), Yiddish ('yi'), Yoruba ('yo')
+- `RunStatus`: Ready ('READY'), Running ('RUNNING'), Succeeded ('SUCCEEDED'), Failed ('FAILED'), Aborting ('ABORTING'), Aborted ('ABORTED'), TimingOut ('TIMING-OUT'), TimedOut ('TIMED-OUT')
+  - Methods: `isFinished(): bool`
+  - `isFailure(): bool` - Finished without results: failed, aborted or timed out.
+- `Sentiment`: Positive ('positive'), Neutral ('neutral'), Negative ('negative')
+- `SubtitleFormat`: Srt ('srt'), Vtt ('vtt')
+- `TranscriptStatus`: Success ('success'), Partial ('partial'), Skipped ('skipped'), Failed ('failed')
+- `Enum::tryFrom()` returns null for unknown values.
+- `Language` is optional convenience: `$language` also takes a supported code string such as `en`, `de`, `ja` or `pt`.
+
+## Config, timeouts and retries
+- `Config(string $actorId = 'bite-sized-insights/transcription', string $baseUrl = 'https://api.apify.com/v2', int $timeout = 600, int $requestTimeout = 90, int $maxRetries = 3, float $retryBaseDelay = 1.0, float $retryMaxDelay = 30.0, ?int $runTimeout = null)`
+
+| Property | Type | Default | Meaning |
+|---|---|---|---|
+| `actorId` | `string` | `'bite-sized-insights/transcription'` |  |
+| `baseUrl` | `string` | `'https://api.apify.com/v2'` |  |
+| `timeout` | `int` | `600` | Maximum seconds to wait for a run to finish. Covers the run start, polling and retries. |
+| `requestTimeout` | `int` | `90` | Timeout in seconds of a single HTTP request. |
+| `maxRetries` | `int` | `3` | How often a failed request is repeated (0 turns retrying off). Rate limits (429), server errors (5xx) and connection failures are retried; see the README for the exact rules. |
+| `retryBaseDelay` | `float` | `1.0` | Seconds before the first retry; doubles with each further retry, with jitter. |
+| `retryMaxDelay` | `float` | `30.0` | Longest wait before a retry. A `Retry-After` above this is not waited out. |
+| `runTimeout` | `?int` | `null` | Apify's own time limit of the run in seconds, sent as the `timeout` query of the run start. Null = use `$timeout`, so a run cannot outlive the client's wait. 0 = send nothing and keep the Actor's own limit (300 s). Overridable per call. |
+- `timeout` bounds one `transcribe()` call (run start, wait and retries). `start()`, `getRun()`, `wait()` (its `$timeout` if given), `results()` (at least 30 s) and `abort()` each get it on their own. `requestTimeout` limits one HTTP request.
+- Run time limit (`timeout` query of the run start only): `$runTimeout` argument, else `Config::$runTimeout`, else `Config::$timeout`; 0 sends nothing (the Actor's own limit).
+- Retried up to `maxRetries` times (0 turns retrying off): 429, 5xx and connection failures. Wait = `min(retryMaxDelay, retryBaseDelay * 2^attempt)` with 50 to 100 percent jitter, never shorter than `Retry-After` (seconds or HTTP date; honoured on 429 and 503). A `Retry-After` above `retryMaxDelay` is not waited out: the error is thrown at once. 402, 408 and other 4xx are never retried.
+- A POST (run start, `abort()`) is repeated only after a 429 or a connection failure that shows the request was never sent (cURL errors 5, 6, 7, 35, Guzzle 8 `ConnectTimeoutException`, or a non-timeout connection failure without a cURL code; on Guzzle 7 never after cURL error 28), because the run may already exist and would be billed twice.
+- A retry whose wait would pass the deadline is skipped and each request timeout is cut to the time left plus 5 s; reading the results of a successful run keeps at least 30 s. When the time of `transcribe()` runs out it aborts the run (best effort); `wait()` never does.
+- The default run time limit follows `timeout` (600 s), which can cut long recordings or feeds short (an hour of audio takes about 8 to 20 minutes of run time): raise `timeout` or set `runTimeout`. `runTimeout: 0` keeps the Actor's own limit of 300 s.
+
+## Errors
+- `AudioTranscription\Exception\ApiException` (extends `Exception`) - properties: `runId: string|null`, `statusMessage: string|null`
+  - `MissingApiKeyException`
+  - `RateLimitException` - properties: `retryAfter: int`
+  - `SpendingLimitException` - properties: `errorType: string|null`. The Apify account has reached its monthly usage or spending limit (HTTP 402). Never retried: raise the limit or wait for the next billing cycle. The exception code is 402.
+- `InvalidArgumentException`: neither `$urls` nor `$feedUrls`, `$maxEpisodesPerFeed` out of range or negative `$runTimeout`; thrown before any request.
+- `ApiException`: other HTTP errors (status in `getCode()`), connection failures, malformed JSON, run FAILED, ABORTED or TIMED-OUT, run not finished in time (the message ends with "and was aborted" if `transcribe()` could abort it; `wait()` never aborts), results of a run that has not succeeded, missing dataset ID, unmappable dataset item (the message names its index). For a failed run the message is `Actor run ended with status X: <statusMessage>` when the run has one (control characters stripped, capped at 500 characters in the message and 2000 in `$statusMessage`). `$runId` is set when known.
+- `MissingApiKeyException`: no token configured.
+- `RateLimitException`: HTTP 429 after the retries, or `Retry-After` above `retryMaxDelay`; `$e->retryAfter` is the header in seconds, else the backoff delay.
+- `SpendingLimitException`: HTTP 402, never retried, code 402, `$errorType` is Apify's error type (null if unreadable). Catch it before `ApiException`.
+
+```php
+use AudioTranscription\Exception\ApiException;
+use AudioTranscription\Exception\RateLimitException;
+
+try {
+    $transcripts = $client->transcribe($urls);
+} catch (RateLimitException $e) {
+    sleep($e->retryAfter); // then repeat only if no run was started
+} catch (ApiException $e) {
+    error_log("{$e->runId}: {$e->getMessage()}");
+}
+```
+
+## Rules for agents
+- Do pass the token with `setApifyKey()` or the environment; never put it in `Config` or a constructor argument.
+- Do use `start()`, `wait()` and `results()` for long audio or feeds, and raise `timeout` or set `runTimeout`.
+- Do check every row's status and call again with the same arguments when `needsRerun()` is true.
+- Do use named arguments for the optional parameters.
+- Do inject a Guzzle `MockHandler` client and a no-op `$sleeper` in tests.
+- Don't wrap `transcribe()` in your own retry loop: the client already retries what is safe, and every new call starts a new run.
+- Don't call `start()` again after an error without checking whether a run was already created.
+- Don't pass local files or podcast web page links: only public http(s) media links and RSS or Atom feeds.
+
+## Limits
+- Up to 100 files per run, 300 MB per file; up to 20 feeds with 1 to 50 newest episodes each; `maxMinutesPerFile` 1 to 120 (default 60); `numSpeakers` 1 to 20.
+- Free Apify plan: 6 runs in total, each transcribing 1 file of up to 10 minutes (60 minutes altogether); Console test runs have the same cap.
+
+## Optional
+- [README](https://github.com/bitesizedinsights/audio-transcription-php/blob/master/README.md): usage and examples
+- [Examples](https://github.com/bitesizedinsights/audio-transcription-php/tree/master/examples): runnable scripts
+- [Actor](https://apify.com/bite-sized-insights/transcription): the underlying Apify Actor
+- [Packagist](https://packagist.org/packages/bitesizedinsights/audio-transcription)
+- [Changelog](https://github.com/bitesizedinsights/audio-transcription-php/blob/master/CHANGELOG.md)
