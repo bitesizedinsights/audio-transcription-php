@@ -19,6 +19,7 @@ use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\GuzzleException;
 use InvalidArgumentException;
 use JsonException;
+use Psr\Http\Message\ResponseInterface;
 use Throwable;
 
 final class Client
@@ -28,6 +29,9 @@ final class Client
 
     /** Longest wait Apify allows per request. */
     private const MAX_WAIT_SECONDS = 60;
+
+    /** Dataset rows per request. Small, because a row holds a whole transcript with segments and subtitles. */
+    private const RESULTS_PAGE_SIZE = 100;
 
     private readonly Config $config;
 
@@ -512,39 +516,70 @@ final class Client
     }
 
     /**
+     * Reads the whole dataset page by page. `offset` counts stored rows and Apify can return fewer rows than `limit`
+     * when it filters, so the offset moves by the page size, and a short or empty page ends the reading only when
+     * `X-Apify-Pagination-Total` (if sent) has nothing beyond it. A full page is always followed by another request,
+     * in case that total lags behind. All pages share the deadline; the result is complete or an exception.
+     *
      * @return list<Transcript>
      */
     private function fetchTranscripts(Run $run, float $deadline): array
     {
-        $items = $this->request(
-            'GET',
-            "/datasets/{$run->defaultDatasetId}/items",
-            ['query' => ['format' => 'json']],
-            null,
-            $run->id,
-            deadline: $deadline,
-        );
-
         $transcripts = [];
 
-        foreach (array_values($items) as $index => $item) {
-            try {
-                if (! is_array($item)) {
-                    throw new InvalidArgumentException('Item must be an object');
-                }
+        for ($offset = 0; ;) {
+            $response = null;
+            $items = $this->request(
+                'GET',
+                "/datasets/{$run->defaultDatasetId}/items",
+                ['query' => ['format' => 'json', 'offset' => $offset, 'limit' => self::RESULTS_PAGE_SIZE]],
+                null,
+                $run->id,
+                deadline: $deadline,
+                response: $response,
+            );
 
-                $transcripts[] = Transcript::fromArray($item);
-            } catch (InvalidArgumentException $e) {
+            foreach (array_values($items) as $index => $item) {
+                $transcripts[] = $this->mapItem($item, $offset + $index, $run);
+            }
+
+            $offset += self::RESULTS_PAGE_SIZE;
+            $total = $response?->getHeaderLine('X-Apify-Pagination-Total') ?? '';
+
+            if (count($items) < self::RESULTS_PAGE_SIZE && (! ctype_digit($total) || $offset >= (int) $total)) {
+                return $transcripts;
+            }
+
+            if (microtime(true) >= $deadline) {
                 throw new ApiException(
-                    "Invalid dataset item at index {$index}: ".$e->getMessage(),
+                    'Reading the results did not finish in time, call results() again',
                     0,
-                    $e,
+                    null,
                     $run->id,
                 );
             }
         }
+    }
 
-        return $transcripts;
+    /**
+     * @throws ApiException
+     */
+    private function mapItem(mixed $item, int $index, Run $run): Transcript
+    {
+        try {
+            if (! is_array($item)) {
+                throw new InvalidArgumentException('Item must be an object');
+            }
+
+            return Transcript::fromArray($item);
+        } catch (InvalidArgumentException $e) {
+            throw new ApiException(
+                "Invalid dataset item at index {$index}: ".$e->getMessage(),
+                0,
+                $e,
+                $run->id,
+            );
+        }
     }
 
     /**
@@ -578,7 +613,7 @@ final class Client
 
     /**
      * Sends a request, retrying what `Support\Retrier` allows. With a deadline, `$retrySkipped` is set when
-     * only the deadline prevented a retry.
+     * only the deadline prevented a retry. `$response` receives the successful response, for its headers.
      *
      * @param  array<string, mixed>  $options
      * @return array<mixed>
@@ -596,6 +631,7 @@ final class Client
         ?int $maxRetries = null,
         ?float $deadline = null,
         bool &$retrySkipped = false,
+        ?ResponseInterface &$response = null,
     ): array {
         $options['headers'] = [
             'Authorization' => 'Bearer '.$this->resolveApiKey(),

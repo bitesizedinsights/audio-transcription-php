@@ -88,6 +88,7 @@ foreach ($transcripts as $transcript) {
   - Throws: `InvalidArgumentException` when a limit is not positive or the overlap is negative
 <!-- llm:end api -->
 - For long recordings or feeds use the asynchronous flow: `start()` (arguments of `transcribe()`), keep `$run->id`, then `wait()` and `results()`, in this or a later process. `transcribe()` is `results(wait(start(...)))` plus the abort on timeout, and every start is a separately billed run.
+- `results()` (also inside `transcribe()`) reads the dataset in pages of 100 rows (`limit`/`offset`, ended by `X-Apify-Pagination-Total`) and returns all rows in one list; no paging arguments. A failed page, or the deadline passing before the next page, throws `ApiException`, never a partial list.
 - One run takes 1 to 100 files: links in `$urls` and episodes of `$feedUrls` together. Results are one `Transcript` per file, links first, then the episodes of each feed, newest first; an unreadable feed gives one failed row under the feed URL.
 - Checked client-side (`InvalidArgumentException`): `$urls` or `$feedUrls` given, `$maxEpisodesPerFeed` 1 to 50, `$runTimeout` not negative. All other argument limits are checked by the Actor.
 - A language string is only trimmed (`''` means `auto`); a code the Actor does not support fails the run. Regional codes such as `pt-BR` are not supported.

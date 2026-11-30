@@ -248,6 +248,8 @@ $transcripts = $client->results($run);   // the same list<Transcript> as transcr
 | `results(Run\|string $run)` | Reads the transcripts of a succeeded run. Throws `ApiException` for any other status, so call `wait()` first. |
 | `abort(Run\|string $run)` | Asks Apify to stop the run and returns it in its new state. |
 
+`results()` and `transcribe()` read the dataset in pages of 100 rows (`limit` and `offset`) until it is complete, following Apify's `X-Apify-Pagination-Total` header, and return all rows as one list. Each page is retried on its own. If a page fails, or the time limit is used up before the last page (see [Retries and Backoff](#retries-and-backoff)), an `ApiException` is thrown and no partial list is returned.
+
 `transcribe()` is `results(wait(start(...)))`. `Run` has `id`, `status`, `defaultDatasetId`, `startedAt`, `finishedAt` and `statusMessage`, implements `JsonSerializable` and has `toArray()`/`fromArray()`. `ApiException::$runId` holds the run the error belongs to, when known.
 
 ## Language, Subtitle and Status Enums
